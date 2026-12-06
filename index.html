@@ -2029,7 +2029,7 @@ function horasBr(h) { return h === null || h === undefined || h === '' ? '—' :
 
 PAGINAS.certificados = function (a, q) {
   var sem = q.sem || cfg('semestre_atual'), podeAprovar = eAdmin() || !!S.user.assina;
-  var h = '<h1>Certificados</h1><div class="filtros"><label class="campo"><span>Semestre</span><select id="ctSem">' + opts(refs('SEMESTRES') || [], sem) + '</select></label></div>' +
+  var h = '<h1>Certificados</h1><div class="filtros" style="max-width:360px"><label class="campo"><span>Semestre</span><select id="ctSem">' + opts(refs('SEMESTRES') || [], sem) + '</select></label></div>' +
     '<div id="ctPainel"><div class="vazio">Carregando…</div></div>' +
     abas([['emitidos', 'Certificados'], eAdmin() ? ['gerar', 'Gerar'] : null, podeAprovar ? ['assinar', 'Aprovação e assinatura GOV.BR'] : null, eAdmin() ? ['modelo', 'Modelo'] : null].filter(Boolean), q.aba || 'emitidos') +
     '<div id="ctCorpo"></div>';

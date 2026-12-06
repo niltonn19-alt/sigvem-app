@@ -1433,7 +1433,7 @@ PAGINAS.monitor = function (a, q) {
     var abrir = function (x) {
       var c = $('#mdCont');
       if (x === 'cadastro') {
-        c.innerHTML = '<div class="card">' + formHtml(edit, mo) + '<p class="peq mut">CPF: usado somente no certificado de monitoria (finalidade institucional definida pela coordenação); visível apenas para administradores, fora de nomes de arquivo, exportações e auditoria. Tratamento: define “a aluna … Monitora” ou “o aluno … Monitor” no certificado.</p><div class="acoes"><button class="btn" id="mdSalvar">Salvar</button></div><div id="mdCert"></div></div>';
+        c.innerHTML = '<div class="card">' + formHtml(edit, mo) + '<p class="peq mut">CPF: usado somente no certificado de monitoria (finalidade institucional definida pela coordenação); visível apenas para administradores, fora de nomes de arquivo, exportações e auditoria. Tratamento: pelo nome do monitor — nome feminino: “a aluna … Monitora”; nome masculino: “o aluno … Monitor”.</p><div class="acoes"><button class="btn" id="mdSalvar">Salvar</button></div><div id="mdCert"></div></div>';
         $('#mdSalvar').onclick = function () {
           var r = lerForm(c, edit); r.id_monitor = mo.id_monitor;
           call('monitorSalvar', { registro: r }).then(function (x) {

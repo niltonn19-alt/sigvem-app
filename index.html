@@ -18,7 +18,7 @@
 -->
 <script>
   /* Modo hospedado: informe aqui o endereço /exec da implantação do Apps Script (ou configure na tela de login). */
-  window.SIGVEM_API_URL = window.SIGVEM_API_URL || '';
+  window.SIGVEM_API_URL = window.SIGVEM_API_URL || 'https://script.google.com/macros/s/AKfycbyoy4gv0_aPW-y4OAURlFQCPoIToSBCn_Z55mkHuHuQtgBFXZ7bS8yXL31YRyIc3IGs0A/exec';
 </script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
@@ -205,7 +205,7 @@ var LS = (function () {
   try { var s = window.localStorage; s.setItem('_sigvem', '1'); s.removeItem('_sigvem'); return s; }
   catch (e) { var m = {}; return { getItem: function (k) { return k in m ? m[k] : null; }, setItem: function (k, v) { m[k] = String(v); }, removeItem: function (k) { delete m[k]; } }; }
 })();
-var S = { token: LS.getItem('sigvem_token') || '', user: null, meta: null, rota: [], q: {}, timers: [], charts: [] };
+var S = { token: LS.getItem('sigvem_token') || '', projeto: LS.getItem('sigvem_projeto') || '', user: null, meta: null, rota: [], q: {}, timers: [], charts: [] };
 var API_URL = window.SIGVEM_API_URL || LS.getItem('sigvem_api') || '';
 
 function erroObj(msg, code) { var e = new Error(msg); e.code = code; return e; }
@@ -221,7 +221,7 @@ function carregando(d) {
 /** Chamada à API. Resolve com "data" ou rejeita com Error(code). */
 function call(action, payload, opt) {
   opt = opt || {};
-  var req = { action: action, token: S.token, payload: payload || {} };
+  var req = { action: action, token: S.token, payload: payload || {}, projeto: S.projeto || '' };
   if (!opt.silencioso) carregando(true);
   return new Promise(function (resolve, reject) {
     var fim = function () { if (!opt.silencioso) carregando(false); };
@@ -231,6 +231,7 @@ function call(action, payload, opt) {
       if (r.ok) return resolve(r.data);
       if (r.code === 'SESSAO') { sair(true); }
       if (r.code === 'TROCAR_PIN' && S.user) { S.user.trocarPin = true; go('#/pin'); }
+      if (r.code === 'PERMISSAO' && /acesso a este projeto/.test(r.error || '') && S.projeto) { S.projeto = ''; LS.removeItem('sigvem_projeto'); }
       reject(erroObj(r.error || 'Erro', r.code));
     };
     if (GAS) {
@@ -332,6 +333,35 @@ function pedirTexto(titulo, rotulo, obrig, valor) {
       { t: 'Confirmar', fn: function (cx) { var v = $('#mTxt', cx).value.trim(); if (obrig && !v) { toast('Preencha o campo.', 'av'); return false; } ok(v); } }]);
   });
 }
+
+/* ---------------------------------------------------------- arquivos (download/upload pelo próprio aplicativo) */
+function b64Blob(b64, mime) {
+  var bin = atob(b64), n = bin.length, u = new Uint8Array(n);
+  for (var i = 0; i < n; i++) u[i] = bin.charCodeAt(i);
+  return new Blob([u], { type: mime || 'application/octet-stream' });
+}
+function baixarArquivo(nome, blob) {
+  var url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = nome; a.rel = 'noopener'; document.body.appendChild(a); a.click();
+  setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 4000);
+}
+function baixarB64(r, mime) { baixarArquivo(r.nome, b64Blob(r.base64, mime || (/\.zip$/i.test(r.nome) ? 'application/zip' : 'application/pdf'))); }
+function lerArquivoB64(file) {
+  return new Promise(function (ok, er) {
+    var fr = new FileReader();
+    fr.onload = function () { ok({ nome: file.name, base64: String(fr.result).split(',')[1] || '' }); };
+    fr.onerror = function () { er(new Error('Não foi possível ler ' + file.name)); };
+    fr.readAsDataURL(file);
+  });
+}
+/** nome.sobrenome, sem acentos e sem partículas (da, de, do, dos, das, e). */
+function loginSugerido(nome) {
+  var p = String(nome || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z\s]/g, ' ').split(/\s+/)
+    .filter(function (x) { return x && ['da', 'de', 'do', 'dos', 'das', 'e'].indexOf(x) < 0; });
+  return p.length > 1 ? p[0] + '.' + p[p.length - 1] : (p[0] || '');
+}
+function adminGeral() { return !!(S.user && S.user.perfilGlobal === 'ADMIN'); }
+function moduloClinico() { return !S.meta || !S.meta.config || S.meta.config.modulo_clinico !== false; }
 
 /* ---------------------------------------------------------- QR (geração local, sem serviço externo) */
 function qrSvg(txt, ecc) {
@@ -499,23 +529,31 @@ var NAV = [
   { id: 'cartoes', t: 'Carteirinhas e crachás', ic: '🪪', r: 'A' },
   { id: 'espera', t: 'Lista de espera', ic: '⏳', r: 'A' },
   { g: 'Clínico e pedagógico' },
-  { id: 'evolucoes', t: 'Evoluções', ic: '📝', r: 'AM' },
-  { id: 't/AVALIACOES', t: 'Avaliações', ic: '📏', r: 'AM' },
-  { id: 't/CONDICOES_SAUDE', t: 'Condições de saúde', ic: '❤', r: 'AM' },
-  { id: 't/ENCAMINHAMENTOS', t: 'Encaminhamentos', ic: '↗', r: 'AM' },
+  { id: 'evolucoes', t: 'Evoluções', ic: '📝', r: 'AM', clin: 1 },
+  { id: 't/AVALIACOES', t: 'Avaliações', ic: '📏', r: 'AM', clin: 1 },
+  { id: 't/CONDICOES_SAUDE', t: 'Condições de saúde', ic: '❤', r: 'AM', clin: 1 },
+  { id: 't/ENCAMINHAMENTOS', t: 'Encaminhamentos', ic: '↗', r: 'AM', clin: 1 },
   { id: 't/PLANEJAMENTO', t: 'Planejamento', ic: '🗂', r: 'AM' },
   { id: 't/AGENDA', t: 'Agenda e eventos', ic: '📌', r: 'AMC' },
   { id: 't/MATERIAIS', t: 'Materiais', ic: '📦', r: 'A' },
   { g: 'Gestão' },
   { id: 'dashboard', t: 'Dashboard', ic: '📊', r: 'AC' },
+  { id: 'frequencia', t: 'Frequência (relatórios)', ic: '📈', r: 'AC' },
   { id: 'relatorios', t: 'Relatórios e documentos', ic: '📄', r: 'AC' },
+  { id: 'certificados', t: 'Certificados', ic: '🎖', r: 'AC' },
+  { id: 'meuscert', t: 'Meus certificados', ic: '🎖', r: 'M' },
+  { id: 'importacao', t: 'Importar registros (Drive)', ic: '📥', r: 'A' },
+  { id: 'revisao', t: 'Revisão cadastral', ic: '🧩', r: 'A' },
   { id: 'alertas', t: 'Alertas', ic: '🔔', r: 'A' },
-  { id: 'config', t: 'Configurações', ic: '⚙', r: 'A' }
+  { id: 'projetos', t: 'Projetos e acessos', ic: '🗃', r: 'A', geral: 1 },
+  { id: 'config', t: 'Configurações', ic: '⚙', r: 'A', geral: 1 }
 ];
 function navVisivel(n) {
   if (!n.id) return true;
   var letra = { ADMIN: 'A', MONITOR: 'M', COORDENACAO: 'C' }[perfil()];
   if (n.r.indexOf(letra) < 0) return false;
+  if (n.geral && !adminGeral()) return false;
+  if (n.clin && !moduloClinico()) return false;
   if (n.id.indexOf('t/') === 0) return !!(S.meta && S.meta.tabelas[n.id.substring(2)]);
   return true;
 }
@@ -532,12 +570,20 @@ function montarEstrutura() {
   if (perfil() === 'COORDENACAO') inf = [['inicio', '🏠', 'Início'], ['dashboard', '📊', 'Dashboard'], ['relatorios', '📄', 'Relatórios'], ['menu', '☰', 'Menu']];
   else inf = [['inicio', '🏠', 'Início'], ['chamada', '📷', 'Chamada', 'scan'], ['ponto', '⏱', 'Ponto'], ['menu', '☰', 'Menu']];
   $('#app').innerHTML =
-    '<header id="topo"><button id="btMenu" aria-label="Menu">☰</button><div class="marca">' + esc(cfg('sigla') || 'VEM') + ' <small>SIG-VEM</small></div><div class="esp"></div>' +
+    '<header id="topo"><button id="btMenu" aria-label="Menu">☰</button><div class="marca">' + esc(cfg('sigla') || 'VEM') + ' <small>SIG-VEM</small></div>' +
+    ((S.meta.projetos || []).length > 1 ? '<select id="selProjeto" aria-label="Projeto" title="Projeto em uso" style="max-width:15rem;margin-left:.6rem;font-size:.85rem;padding:.25rem;border-radius:6px">' +
+      opts(S.meta.projetos.map(function (p) { return { id: p.id_projeto, label: p.sigla + ' — ' + p.nome + (p.situacao !== 'Ativo' ? ' (' + p.situacao.toLowerCase() + ')' : '') }; }), S.meta.projetoAtual) + '</select>' : '') +
+    '<div class="esp"></div>' +
     '<div class="usr"><b>' + esc(u.nome) + '</b><br>' + esc({ ADMIN: 'Professor(a) / Administração', MONITOR: 'Monitor(a)', COORDENACAO: 'Coordenação' }[u.perfil] || u.perfil) + '</div>' +
     '<button id="btSairTopo">Sair</button></header>' +
     '<div id="estrutura"><nav id="lateral" aria-label="Menu principal">' + lat + '</nav><main id="main" tabindex="-1"></main></div>' +
     '<nav id="inferior">' + inf.map(function (x) { return '<a href="' + (x[0] === 'menu' ? '#' : '#/' + x[0]) + '" data-inf="' + x[0] + '" class="' + (x[3] || '') + '"><span class="ic">' + x[1] + '</span>' + x[2] + '</a>'; }).join('') + '</nav>';
   $('#btMenu').onclick = abrirMenu;
+  if ($('#selProjeto')) $('#selProjeto').onchange = function () {
+    S.projeto = this.value; LS.setItem('sigvem_projeto', S.projeto); S.meta = null;
+    limparPagina(); location.hash = '#/inicio';
+    iniciarApp().then(function () { toast('Projeto: ' + cfg('projeto'), 'ok'); }).catch(falha);
+  };
   $('[data-inf="menu"]').onclick = function (e) { e.preventDefault(); abrirMenu(); };
   $('#lnkSair').onclick = function (e) { e.preventDefault(); sair(); };
   $('#btSairTopo').onclick = function () { sair(); };
@@ -557,7 +603,7 @@ function sair(expirada) {
 
 function telaLogin() {
   limparPagina();
-  $('#app').innerHTML = '<div class="login"><div class="logo"><b>SIG-VEM</b>Projeto de Extensão Vida em Movimento</div>' +
+  $('#app').innerHTML = '<div class="login"><div class="logo"><b>SIG-VEM</b>Sistema Integrado de Gestão de Projetos de Extensão</div>' +
     '<div class="card"><h2 style="margin-top:0">Entrar</h2>' +
     '<label class="campo"><span>Login</span><input id="lgLogin" autocomplete="username" autocapitalize="off" spellcheck="false"></label>' +
     '<label class="campo" style="margin-top:.7rem"><span>PIN</span><input id="lgPin" type="password" inputmode="numeric" autocomplete="current-password"></label>' +
@@ -595,9 +641,30 @@ function telaPin(obrigatorio) {
   };
 }
 
+/** Versão nova do código sobre base antiga: o administrador geral conclui a atualização (backup automático antes). */
+function telaEstrutura(msg) {
+  limparPagina();
+  $('#app').innerHTML = '<div class="login"><div class="logo"><b>SIG-VEM</b>Atualização do sistema</div><div class="card"><p>' + esc(msg) + '</p>' +
+    '<div class="acoes"><button class="btn gde" id="esAtu">Atualizar estrutura agora</button><button class="btn sec" id="esSair">Sair</button></div>' +
+    '<p class="peq mut">O sistema faz uma cópia de segurança completa da base, confere a cópia e só então acrescenta as abas/colunas novas. Nenhum dado é apagado. Pode levar alguns minutos.</p><div id="esR"></div></div></div>';
+  $('#esSair').onclick = function () { sair(); };
+  $('#esAtu').onclick = function () {
+    $('#esAtu').disabled = true; $('#esR').innerHTML = '<div class="aviso">Atualizando… não feche esta página.</div>';
+    call('estruturaAtualizar', {}, { timeout: 360000 }).then(function (r) {
+      $('#esR').innerHTML = '<div class="aviso ok">Estrutura atualizada. Backup conferido: <a target="_blank" rel="noopener" href="' + esc(r.backup.url) + '">abrir cópia</a>.</div>';
+      setTimeout(function () { iniciarApp().catch(falha); }, 1500);
+    }).catch(function (e) { $('#esAtu').disabled = false; $('#esR').innerHTML = '<div class="aviso er">' + esc(e.message) + '</div>'; });
+  };
+}
+
 function iniciarApp() {
-  return call('meta').then(function (m) {
+  return call('meta').catch(function (e) {
+    if (e.code === 'ESTRUTURA') { telaEstrutura(e.message); return new Promise(function () { }); }
+    if (e.code === 'PERMISSAO' && !S.projeto) return call('meta'); // projeto salvo no aparelho não está mais disponível: usa o padrão
+    throw e;
+  }).then(function (m) {
     S.meta = m; S.user = m.usuario;
+    if (m.projetoAtual) { S.projeto = m.projetoAtual; LS.setItem('sigvem_projeto', S.projeto); }
     montarEstrutura();
     if (S.user.trocarPin) { location.hash = '#/pin'; }
     else if (!location.hash || location.hash === '#/' || location.hash === '#/verificar') location.hash = '#/inicio';
@@ -1379,8 +1446,8 @@ PAGINAS.monitor = function (a, q) {
         var ld = function () { call('cargaHoraria', { id_monitor: mo.id_monitor, id_semestre: $('#mhS').value }).then(function (r) { $('#mhC').innerHTML = detalheCarga(r[0]) + '<p><a href="#/ponto?aba=validacao">Validar registros pendentes</a></p>'; }).catch(falha); };
         $('#mhS').onchange = ld; ld();
       } else if (x === 'documentos') {
-        c.innerHTML = '<div class="card"><p class="peq mut">Documentos gerados no Google Docs e em PDF, organizados no Drive. Carga horária usa somente horas validadas. Certificados são minutas para validação institucional.</p><div class="form">' +
-          '<label class="campo"><span>Documento</span><select id="mdTipo">' + opts([{ id: 'participacao', label: 'Declaração de participação' }, { id: 'carga_horaria', label: 'Declaração de carga horária' }, { id: 'historico', label: 'Histórico de participação' }, { id: 'certificado', label: 'Minuta de certificado' }], 'participacao') + '</select></label>' +
+        c.innerHTML = '<div class="card"><p class="peq mut">Documentos gerados no Google Docs e em PDF, organizados no Drive. Carga horária usa somente horas validadas. O certificado oficial (com código de verificação e assinatura GOV.BR da coordenação) é emitido em <a href="#/certificados">Certificados</a>.</p><div class="form">' +
+          '<label class="campo"><span>Documento</span><select id="mdTipo">' + opts([{ id: 'participacao', label: 'Declaração de participação' }, { id: 'carga_horaria', label: 'Declaração de carga horária' }, { id: 'historico', label: 'Histórico de participação' }], 'participacao') + '</select></label>' +
           '<label class="campo"><span>Período</span><select id="mdSem">' + opts(refs('SEMESTRES') || [], cfg('semestre_atual'), 'Todo o período') + '</select></label></div><div class="acoes"><button class="btn" id="mdGerar">Gerar documento</button></div></div>';
         $('#mdGerar').onclick = function () { gerarDoc('docDeclaracao', { id_monitor: mo.id_monitor, tipo: $('#mdTipo').value, id_semestre: $('#mdSem').value }); };
       } else if (x === 'cracha') {
@@ -1394,7 +1461,7 @@ PAGINAS.monitor = function (a, q) {
         }).catch(falha);
       } else {
         c.innerHTML = mo.login ? '<div class="aviso ok">Usuário de acesso: <b>' + esc(mo.login) + '</b>. Para redefinir o PIN, use <a href="#/config?aba=usuarios">Configurações → Usuários</a>.</div>'
-          : '<div class="card"><p>Crie o acesso do monitor ao aplicativo (perfil MONITOR, vinculado a este cadastro). Um PIN temporário será exibido uma única vez.</p><div class="form"><label class="campo"><span>Login</span><input id="maL" value="' + esc(String(mo.nome || '').split(' ')[0].toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '') + '.' + String(mo.id_monitor).toLowerCase()) + '"></label></div><div class="acoes"><button class="btn" id="maOk">Criar acesso</button></div></div>';
+          : '<div class="card"><p>Crie o acesso do monitor ao aplicativo (perfil MONITOR, vinculado a este cadastro). Um PIN temporário será exibido uma única vez.</p><div class="form"><label class="campo"><span>Login</span><input id="maL" value="' + esc(loginSugerido(mo.nome)) + '"></label></div><div class="acoes"><button class="btn" id="maOk">Criar acesso</button></div></div>';
         if ($('#maOk')) $('#maOk').onclick = function () {
           call('usuarioSalvar', { registro: { nome: mo.nome, login: $('#maL').value.trim(), email: mo.email || '', perfil: 'MONITOR', id_monitor: mo.id_monitor, ativo: 'SIM' } }).then(function (r) { mostrarPin($('#maL').value.trim(), r.pinTemporario); }).catch(falha);
         };
@@ -1623,7 +1690,7 @@ PAGINAS.evolucoes = function (a, q) {
   var m = view('<div class="acoes" style="justify-content:space-between;margin-top:0"><h1 style="margin:0">Evoluções</h1><a class="btn" href="#/evolucao/nova">+ Nova evolução</a></div>' +
     '<div class="filtros"><label class="campo"><span>Situação</span><select id="evS">' + opts(lista('status_evolucao'), q.status || '', 'Todas') + '</select></label><label class="campo"><span>Turma</span><select id="evT">' + opts(refs('TURMAS') || [], '', 'Todas') + '</select></label><label class="campo"><span>Data</span><input type="date" id="evD"></label>' +
     (perfil() === 'MONITOR' ? '<label class="campo"><span>Autoria</span><select id="evM">' + opts([{ id: '1', label: 'Somente as minhas' }], q.minhas ? '1' : '', 'Todas das minhas turmas') + '</select></label>' : '') + '</div>' +
-    (eAdmin() ? '<div class="acoes"><button class="btn" id="evVal">✓ Validar selecionadas</button><button class="btn sec" id="evDev">Devolver selecionadas para ajuste</button><button class="btn sec" id="evDoc">📄 Documento da sessão (data + turma)</button></div>' : '') + '<div id="evTab"></div>');
+    (eAdmin() ? '<div class="acoes"><button class="btn" id="evVal">✓ Validar selecionadas</button><button class="btn sec" id="evDev">Devolver selecionadas para ajuste</button><button class="btn sec" id="evDoc">📄 Documento da sessão (data + turma)</button><button class="btn sec" id="evImp">🖨 Imprimir por filtros</button><button class="btn sec" id="evInd">🖨 Evolução individual (paciente + data)</button></div>' : '') + '<div id="evTab"></div>');
   var rows = [];
   var ld = function () {
     var f = {}; if ($('#evS').value) f.status = $('#evS').value; if ($('#evT').value) f.id_turma = $('#evT').value; if ($('#evD').value) f.data = $('#evD').value;
@@ -1641,6 +1708,27 @@ PAGINAS.evolucoes = function (a, q) {
     $('#evDoc').onclick = function () {
       modal('Documento de evoluções da sessão', '<p class="peq mut">Gera um documento com cada paciente em página própria, em ordem alfabética (Arial 12, A4).</p><div class="form"><label class="campo"><span>Data</span><input type="date" id="edD" value="' + ($('#evD').value || hoje()) + '"></label><label class="campo"><span>Turma</span><select id="edT">' + opts(refs('TURMAS') || [], $('#evT').value, '—') + '</select></label><label class="campo"><span>Incluir</span><select id="edV">' + opts([{ id: '', label: 'Todas as evoluções' }, { id: '1', label: 'Somente validadas' }], '') + '</select></label></div>',
         [{ t: 'Cancelar', cls: 'sec' }, { t: 'Gerar', fn: function (cx) { gerarDoc('docEvolucoesSessao', { data: $('#edD', cx).value, id_turma: $('#edT', cx).value, somenteValidadas: !!$('#edV', cx).value }); } }]);
+    };
+    var pacsOrd = (refs('PACIENTES') || []).slice().sort(function (a, b) { return a.label.localeCompare(b.label, 'pt-BR'); });
+    $('#evInd').onclick = function () {
+      modal('Evolução individual para impressão', '<p class="peq mut">Uma evolução por página, com identificação, sinais vitais, condutas e validação. Sem tabelas coletivas.</p><div class="form">' +
+        '<label class="campo"><span>Paciente</span><select id="eiP">' + opts(pacsOrd, '', '—') + '</select></label><label class="campo"><span>Data</span><input type="date" id="eiD" value="' + ($('#evD').value || '') + '"></label>' +
+        '<label class="campo"><span>Incluir responsável pelo registro e histórico de alterações</span><select id="eiR">' + opts([{ id: '1', label: 'Sim' }, { id: '', label: 'Não' }], '1') + '</select></label></div>',
+        [{ t: 'Cancelar', cls: 'sec' }, { t: 'Gerar', fn: function (cx) { if (!$('#eiP', cx).value || !$('#eiD', cx).value) { toast('Escolha paciente e data.', 'av'); return false; } gerarDoc('docEvolucaoIndividual', { id_paciente: $('#eiP', cx).value, data: $('#eiD', cx).value, rastreio: !!$('#eiR', cx).value }); } }]);
+    };
+    $('#evImp').onclick = function () {
+      modal('Imprimir evoluções por filtros', '<p class="peq mut">Escolha ao menos um filtro. Cada evolução sai em página própria; ordem por paciente (e cronológica dentro de cada paciente) ou por data. Histórico completo de um paciente: escolha só o paciente.</p><div class="form">' +
+        '<label class="campo"><span>Paciente</span><select id="efP">' + opts(pacsOrd, '', 'Todos') + '</select></label>' +
+        '<label class="campo"><span>Turma</span><select id="efT">' + opts(refs('TURMAS') || [], $('#evT').value, 'Todas') + '</select></label>' +
+        '<label class="campo"><span>Semestre</span><select id="efS">' + opts(refs('SEMESTRES') || [], '', 'Todos') + '</select></label>' +
+        '<label class="campo"><span>De</span><input type="date" id="efI"></label><label class="campo"><span>Até</span><input type="date" id="efF"></label>' +
+        '<label class="campo"><span>Profissional (acadêmico/supervisor)</span><input id="efPr" placeholder="parte do nome"></label>' +
+        '<label class="campo"><span>Situação</span><select id="efV">' + opts([{ id: '', label: 'Todas' }, { id: '1', label: 'Somente validadas' }], '') + '</select></label>' +
+        '<label class="campo"><span>Ordem</span><select id="efO">' + opts([{ id: 'paciente', label: 'Por paciente e data' }, { id: 'data', label: 'Cronológica (data)' }], 'paciente') + '</select></label>' +
+        '<label class="campo"><span>Responsável e histórico de alterações</span><select id="efR">' + opts([{ id: '1', label: 'Incluir' }, { id: '', label: 'Não incluir' }], '1') + '</select></label></div><div id="efPrev" class="peq"></div>',
+        [{ t: 'Cancelar', cls: 'sec' }, { t: 'Pré-visualizar lista', fn: function (cx) { var p = pF(cx); call('evolucoesFiltrar', p).then(function (l) { $('#efPrev', cx).innerHTML = '<b>' + l.length + ' evolução(ões)</b>' + (l.length ? ': ' + l.slice(0, 12).map(function (e) { return esc(e.paciente) + ' (' + dBr(e.data) + ')'; }).join('; ') + (l.length > 12 ? '…' : '') : ''); }).catch(falha); return false; } },
+          { t: 'Gerar documento', fn: function (cx) { gerarDoc('docEvolucoesFiltro', pF(cx)); } }]);
+      function pF(cx) { return { id_paciente: $('#efP', cx).value, id_turma: $('#efT', cx).value, id_semestre: $('#efS', cx).value, dataIni: $('#efI', cx).value, dataFim: $('#efF', cx).value, profissional: $('#efPr', cx).value.trim(), somenteValidadas: !!$('#efV', cx).value, ordem: $('#efO', cx).value, rastreio: !!$('#efR', cx).value }; }
     };
   }
 };
@@ -1660,7 +1748,15 @@ PAGINAS.evolucao = function (a, q) {
     if (!bloqueada) h += '<div class="acoes"><button class="btn sec" id="evSal">Salvar rascunho</button><button class="btn" id="evEnv">Salvar e enviar para validação</button></div>';
     if (eAdmin() && e.status === 'Aguardando validação') h += '<div class="acoes"><button class="btn" id="evOk">✓ Validar</button><button class="btn perigo" id="evVolta">Devolver para ajuste</button></div>';
     if (bloqueada && e.status === 'Validada') h += '<p class="peq mut">Evolução validada: não pode ser alterada.</p>';
+    if (eAdmin() && !nova) h += '<div class="acoes"><button class="btn sec" id="evPrint">🖨 Imprimir esta evolução</button><button class="btn sec" id="evHist">🕘 Histórico de alterações</button></div>' +
+      '<p class="peq mut">Registrada por ' + esc(e.registrado_por || '—') + (e.registrado_em ? ' em ' + dhBr(e.registrado_em) : '') + '.</p>';
     var m = view(h);
+    if ($('#evPrint')) $('#evPrint').onclick = function () { gerarDoc('docEvolucaoIndividual', { id_evolucao: e.id_evolucao, rastreio: true }); };
+    if ($('#evHist')) $('#evHist').onclick = function () {
+      call('evolucaoHistorico', { id_evolucao: e.id_evolucao }).then(function (l) {
+        modal('Histórico de alterações — ' + e.id_evolucao, tabela(l, [{ t: 'Data/hora', f: function (x) { return dhBr(x.data_hora); } }, { k: 'usuario', t: 'Usuário' }, { k: 'acao', t: 'Ação' }, { k: 'campos', t: 'Campos alterados' }], { vazio: 'Sem registros.' }) + '<p class="peq mut">Por sigilo, a auditoria guarda quais campos mudaram, não o conteúdo clínico.</p>');
+      }).catch(falha);
+    };
     // nova evolução: preenche a turma com a turma atual do paciente (se o campo estiver vazio)
     var selPac = $('[name="id_paciente"]', m), selTur = $('[name="id_turma"]', m);
     var turmaDoPaciente = function () {
@@ -1822,6 +1918,9 @@ function desenharDashboard(c, d) {
     tile(f.mediaPorSessao, 'Média de participantes por sessão') + tile(g.atendimentosIndividuais, 'Atendimentos individuais (evoluções)') + tile(g.novos, 'Novos ingressos (cadastro no SIG-VEM)') + tile(g.listaEspera, 'Lista de espera') + tile(g.vagas, 'Vagas disponíveis') +
     tile(g.monitoresAtivos, 'Monitores ativos') + tile(ac.horasValidadas, 'Horas de monitoria validadas') + tile(g.sessoesCanceladas, 'Sessões canceladas') + tile(al.pessoasUnicasTotal, 'Pessoas distintas (todo o histórico)') + '</div>' +
     '<p class="peq mut">Pessoas únicas, participações, sessões coletivas e atendimentos individuais são indicadores diferentes: uma pessoa pode ter várias participações; uma sessão reúne várias pessoas. Taxas usam apenas sessões encerradas (denominador conhecido).</p>';
+  if (d.adesao) h += '<h2>Adesão</h2><div class="tiles">' + tile(d.adesao.boa, 'Participantes com boa frequência') + tile(d.adesao.atencao, 'Em atenção') + tile(d.adesao.baixaFrequencia, 'Baixa frequência') + tile(d.adesao.ativosSemPresenca, 'Ativos sem presença no período') + '</div>' +
+    '<div class="acoes"><a class="btn sec" href="#/frequencia">Relatório de frequência por turma</a></div>';
+  if (d.certificados) { var cs0 = d.certificados.porSituacao || {}; h += '<h2>Certificados</h2><div class="tiles">' + tile(d.certificados.total, 'Certificados emitidos') + tile((cs0['Aguardando aprovação'] || 0) + (cs0['Aguardando assinatura'] || 0), 'Aguardando aprovação/assinatura') + tile((cs0['Assinado'] || 0) + (cs0['Disponibilizado'] || 0), 'Assinados (GOV.BR)') + tile(d.certificados.horasCertificadas, 'Horas certificadas') + '</div>'; }
   var pm = f.porMes, pt = f.porTurma;
   h += '<h2>Frequência</h2><div class="graficos">' +
     gCard('g1', 'Presenças e faltas por mês', 'Sessões encerradas no SIG-VEM', pm.map(function (x) { return rotMes(x.chave); }), [{ nome: 'Presenças', dados: pm.map(function (x) { return x.presencas; }), cor: COR.s1 }, { nome: 'Faltas', dados: pm.map(function (x) { return x.faltas; }), cor: COR.s2 }]) +
@@ -1890,7 +1989,7 @@ PAGINAS.relatorios = function () {
       '<div class="acoes"><button class="btn" id="rlGerar">📄 Gerar relatório (Google Docs + PDF)</button></div><p class="peq mut">O relatório traz capa, identificação, indicadores com comparação ao período anterior equivalente, gráficos e análise descritiva. Textos institucionais (apresentação, objetivos, importância) vêm de Configurações → Parâmetros.</p></div>';
   }
   h += '<div class="card"><h2>Documentos emitidos</h2><div id="rlDocs"><div class="vazio">Carregando…</div></div></div>' +
-    '<div class="card"><h2>Verificação de autenticidade</h2><p class="peq">Declarações e relatórios trazem um código no formato VEM-AAAA-XXXXXXXX. <a href="#/verificar">Verificar um código</a>.</p></div>';
+    '<div class="card"><h2>Verificação de autenticidade</h2><p class="peq">Declarações, relatórios e certificados trazem um código no formato SIGLA-AAAA-XXXXXXXX (ex.: ' + esc(cfg('sigla') || 'VEM') + '-2026-XXXXXXXX). <a href="#/verificar">Verificar um código</a>.</p></div>';
   var m = view(h);
   if (eAdmin()) $('#rlGerar').onclick = function () {
     var p = { foco: $('#rlFoco').value, periodo: $('#rlPer').value, mes: $('#rlMes').value, id_semestre: $('#rlSem').value, ano: $('#rlAno').value, dataIni: $('#rlIni').value, dataFim: $('#rlFim').value, id_turma: $('#rlTur').value, id_paciente: $('#rlPac').value, id_monitor: $('#rlMon').value };
@@ -1909,12 +2008,307 @@ function paginaVerificar(cod) {
   var dentro = !!(S.user && $('#main'));
   var html = '<div class="' + (dentro ? '' : 'login') + '"><h1>Verificar documento</h1><div class="card"><label class="campo"><span>Código de verificação</span><input id="vfC" value="' + esc(cod || '') + '" placeholder="VEM-2026-XXXXXXXX" autocapitalize="characters"></label><div class="acoes"><button class="btn" id="vfOk">Verificar</button>' + (dentro ? '' : '<a class="btn sec" href="#/">Entrar no sistema</a>') + '</div><div id="vfR"></div></div></div>';
   if (dentro) view(html); else $('#app').innerHTML = html;
+  if (cod) setTimeout(function () { $('#vfOk').click(); }, 50); // link do QR do certificado já confere automaticamente
   $('#vfOk').onclick = function () {
     call('verificarDocumento', { codigo: $('#vfC').value }).then(function (r) {
-      $('#vfR').innerHTML = r.valido ? '<div class="aviso ok"><b>Documento autêntico.</b><br>' + esc(r.tipo) + (r.nome ? ' — ' + esc(r.nome) : '') + '<br>Período: ' + esc(r.periodo) + ' · Emitido em ' + dBr(r.emitido_em) + ' · Situação: ' + esc(r.situacao) + '</div>' : '<div class="aviso er">Código não encontrado ou documento cancelado.</div>';
+      var det = esc(r.tipo || '') + (r.nome ? ' — ' + esc(r.nome) : '') + (r.projeto ? '<br>Projeto: ' + esc(r.projeto) : '') + (r.periodo ? '<br>Período: ' + esc(r.periodo) : '') +
+        (r.carga_horaria ? ' · Carga horária: ' + esc(r.carga_horaria) : '') + (r.emitido_em ? ' · Emitido em ' + dBr(r.emitido_em) : '') + (r.situacao ? ' · Situação: ' + esc(r.situacao) : '') +
+        (r.assinado ? '<br>Documento assinado eletronicamente. Confirme a assinatura do arquivo PDF no validador oficial: <a target="_blank" rel="noopener" href="https://validar.iti.gov.br">validar.iti.gov.br</a>.' : '');
+      $('#vfR').innerHTML = r.valido ? '<div class="aviso ok"><b>Documento autêntico.</b><br>' + det + '</div>'
+        : (r.tipo ? '<div class="aviso er"><b>Documento sem validade.</b><br>' + det + '</div>' : '<div class="aviso er">Código não encontrado ou documento cancelado.</div>');
     }).catch(falha);
   };
 }
+
+/* =====================================================================
+   CERTIFICADOS (administração e coordenação)
+   ===================================================================== */
+var SIT_CERT_CLS = { 'Aguardando aprovação': 'av', 'Aguardando assinatura': 'in', 'Assinado': 'ok', 'Disponibilizado': 'ok', 'Cancelado': 'er', 'Reemitido': '', 'Gerado': 'in' };
+function bdgCert(s) { return s ? '<span class="bdg ' + (SIT_CERT_CLS[s] || '') + '">' + esc(s) + '</span>' : ''; }
+function horasBr(h) { return h === null || h === undefined || h === '' ? '—' : String(Math.round(Number(h) * 10) / 10).replace('.', ','); }
+
+PAGINAS.certificados = function (a, q) {
+  var sem = q.sem || cfg('semestre_atual'), podeAprovar = eAdmin() || !!S.user.assina;
+  var h = '<h1>Certificados</h1><div class="filtros"><label class="campo"><span>Semestre</span><select id="ctSem">' + opts(refs('SEMESTRES') || [], sem) + '</select></label></div>' +
+    '<div id="ctPainel"><div class="vazio">Carregando…</div></div>' +
+    abas([['emitidos', 'Certificados'], eAdmin() ? ['gerar', 'Gerar'] : null, podeAprovar ? ['assinar', 'Aprovação e assinatura GOV.BR'] : null, eAdmin() ? ['modelo', 'Modelo'] : null].filter(Boolean), q.aba || 'emitidos') +
+    '<div id="ctCorpo"></div>';
+  var m = view(h);
+  $('#ctSem').onchange = function () { go('#/certificados?sem=' + encodeURIComponent(this.value) + '&aba=' + (q.aba || 'emitidos')); };
+  var painel = function () {
+    return call('certPainel', { id_semestre: sem }, { silencioso: true }).then(function (p) {
+      var ks = Object.keys(p.porSituacao).filter(function (k) { return p.porSituacao[k]; });
+      $('#ctPainel').innerHTML = '<div class="tiles">' + (ks.length ? ks.map(function (k) { return tile(p.porSituacao[k], k); }).join('') : tile(0, 'certificados no semestre')) + '</div>' +
+        (p.modelo ? '' : '<div class="aviso av">Nenhum modelo de certificado ativo neste projeto' + (eAdmin() ? ' — veja a aba “Modelo”.' : '.') + '</div>') +
+        (p.coordenador ? '' : '<div class="aviso av">Informe o nome da coordenação que assina no cadastro do projeto (Projetos e acessos).</div>');
+      S._certPainel = p;
+    }).catch(falha);
+  };
+  var abrir = function (aba) {
+    var c = $('#ctCorpo');
+    if (aba === 'emitidos') return abaEmitidos(c);
+    if (aba === 'gerar') return abaGerar(c);
+    if (aba === 'assinar') return abaAssinar(c);
+    if (aba === 'modelo') return abaModelo(c);
+  };
+  function abaEmitidos(c) {
+    c.innerHTML = '<div class="filtros"><label class="campo"><span>Situação</span><select id="ctFS">' + opts(lista('situacao_certificado'), '', 'Todas') + '</select></label></div><div id="ctLista"></div>' +
+      '<div class="acoes"><button class="btn sec" id="ctCsv">⬇ Exportar CSV</button></div>';
+    var ld = function () {
+      call('certListar', { id_semestre: sem, situacao: $('#ctFS').value }).then(function (l) {
+        $('#ctLista').innerHTML = tabela(l, [{ k: 'nome_monitor', t: 'Monitor(a)' }, { t: 'Horas', num: 1, f: function (x) { return horasBr(x.carga_horaria_final) + (x.carga_horaria_ajustada !== '' && x.carga_horaria_ajustada !== undefined && x.carga_horaria_ajustada !== null && String(x.carga_horaria_ajustada) !== '' ? ' <span class="bdg av" title="Ajustada com justificativa">ajustada</span>' : ''); } },
+          { k: 'codigo_verificacao', t: 'Código' }, { t: 'Situação', f: function (x) { return bdgCert(x.situacao); } },
+          { t: '', f: function (x) {
+            var b = '<button class="btn peq sec" data-h="' + esc(x.id_certificado) + '">Detalhes</button> ';
+            b += '<button class="btn peq sec" data-g="' + esc(x.id_certificado) + '">PDF gerado</button> ';
+            if (x.url_pdf_assinado) b += '<button class="btn peq" data-s="' + esc(x.id_certificado) + '">PDF assinado</button> ';
+            if (eAdmin() && ['Cancelado', 'Reemitido'].indexOf(x.situacao) < 0) b += '<button class="btn peq sec" data-re="' + esc(x.id_certificado) + '">Reemitir</button> <button class="btn peq perigo" data-ca="' + esc(x.id_certificado) + '">Cancelar</button>';
+            return b; } }], { vazio: 'Nenhum certificado neste semestre.' });
+        var porId = {}; l.forEach(function (x) { porId[x.id_certificado] = x; });
+        on($('#ctLista'), '[data-g],[data-s]', 'click', function (e, b) { var id = b.getAttribute('data-g') || b.getAttribute('data-s'); call('certBaixar', { id_certificado: id, versao: b.hasAttribute('data-s') ? 'assinado' : 'gerado' }, { timeout: 90000 }).then(function (r) { baixarB64(r); }).catch(falha); });
+        on($('#ctLista'), '[data-h]', 'click', function (e, b) {
+          var x = porId[b.getAttribute('data-h')];
+          modal('Certificado ' + x.id_certificado, '<p><b>' + esc(x.nome_monitor) + '</b> — ' + esc(x.id_semestre) + ' (' + dBr(x.periodo_inicio) + ' a ' + dBr(x.periodo_fim) + ')</p>' +
+            '<p>Carga horária: calculada ' + horasBr(x.carga_horaria_calculada) + ' h · no certificado ' + horasBr(x.carga_horaria_final) + ' h</p>' +
+            (x.justificativa_ajuste ? '<div class="aviso av"><b>Justificativa do ajuste:</b> ' + esc(x.justificativa_ajuste) + '</div>' : '') +
+            '<p class="peq"><b>Memória de cálculo:</b><br>' + esc(x.memoria_calculo || '').replace(/\n/g, '<br>') + '</p>' +
+            (x.assinatura_conferencia ? '<p class="peq"><b>Assinatura:</b> ' + esc(x.assinatura_conferencia) + '</p>' : '') +
+            (x.motivo_cancelamento ? '<p class="peq"><b>Cancelamento/reemissão:</b> ' + esc(x.motivo_cancelamento) + '</p>' : '') +
+            (x.substitui ? '<p class="peq">Substitui: ' + esc(x.substitui) + '</p>' : '') + (x.substituido_por ? '<p class="peq">Substituído por: ' + esc(x.substituido_por) + '</p>' : '') +
+            '<p class="peq"><b>Histórico:</b><br>' + esc(x.historico || '').replace(/\n/g, '<br>') + '</p>');
+        });
+        on($('#ctLista'), '[data-ca]', 'click', function (e, b) { pedirTexto('Cancelar certificado', 'Motivo do cancelamento', true).then(function (t) { if (t) call('certCancelar', { id_certificado: b.getAttribute('data-ca'), motivo: t }).then(function () { toast('Certificado cancelado.', 'ok'); ld(); painel(); }).catch(falha); }); });
+        on($('#ctLista'), '[data-re]', 'click', function (e, b) {
+          var x = porId[b.getAttribute('data-re')];
+          modal('Reemitir certificado', '<p class="peq mut">O certificado atual fica como “Reemitido” (continua no histórico e o código aparece como substituído). Um novo certificado é gerado e volta para aprovação/assinatura.</p><div class="form">' +
+            '<label class="campo wide"><span>Motivo da reemissão</span><textarea id="reM"></textarea></label>' +
+            '<label class="campo"><span>Carga horária (vazio = recalcular pelos registros)</span><input id="reH" inputmode="decimal" placeholder="' + horasBr(x.carga_horaria_final) + '"></label>' +
+            '<label class="campo wide"><span>Justificativa (obrigatória se a carga for diferente da calculada)</span><textarea id="reJ"></textarea></label></div>',
+            [{ t: 'Cancelar', cls: 'sec' }, { t: 'Reemitir', fn: function (cx) { return call('certReemitir', { id_certificado: x.id_certificado, motivo: $('#reM', cx).value, horas: $('#reH', cx).value.replace(',', '.'), justificativa: $('#reJ', cx).value }, { timeout: 180000 }).then(function () { toast('Novo certificado gerado.', 'ok'); ld(); painel(); }); } }]);
+        });
+      }).catch(falha);
+    };
+    $('#ctFS').onchange = ld; ld();
+    $('#ctCsv').onclick = function () { call('exportarCsv', { tipo: 'certificados', id_semestre: sem }).then(function (r) { baixarArquivo(r.nome, new Blob([r.conteudo], { type: 'text/csv;charset=utf-8' })); }).catch(falha); };
+  }
+  function abaGerar(c) {
+    c.innerHTML = '<p class="peq mut">A carga horária vem dos registros reais do sistema, pela regra do projeto (ponto validado, sessões com presença ou semanas de atividade). Ajuste só com justificativa: fica registrado no certificado, na memória de cálculo e na auditoria.</p><div id="ctCalc"><div class="vazio">Calculando…</div></div>';
+    call('certCalcular', { id_semestre: sem }).then(function (l) {
+      if (!l.length) { $('#ctCalc').innerHTML = '<div class="vazio">Nenhum monitor com vínculo ou registro no semestre ' + esc(sem) + '.</div>'; return; }
+      $('#ctCalc').innerHTML = '<div class="tbl-wrap"><table class="tbl"><thead><tr><th><input type="checkbox" id="cgAll"></th><th>Monitor(a)</th><th class="num">Horas calculadas</th><th>Frequência</th><th>Observações</th><th>Ajuste (h)</th><th>Justificativa do ajuste</th><th>Certificado</th></tr></thead><tbody>' +
+        l.map(function (x, i) {
+          return '<tr><td>' + (x.certificado ? '' : '<input type="checkbox" data-cg="' + i + '"' + (x.elegivel ? ' checked' : '') + '>') + '</td><td><b>' + esc(x.nome) + '</b><br><span class="peq mut">' + esc(x.regra) + '</span></td>' +
+            '<td class="num" title="' + esc(x.memoria) + '">' + horasBr(x.horas_calculadas) + '</td><td>' + (x.frequencia === null ? '—' : pct(x.frequencia)) + ' <span class="peq mut">(' + x.sessoes_presente + '/' + x.sessoes_devidas + ')</span></td>' +
+            '<td class="peq">' + esc((x.observacoes || []).join('; ')) + '</td>' +
+            '<td>' + (x.certificado ? '' : '<input data-ah="' + i + '" inputmode="decimal" style="width:5rem">') + '</td><td>' + (x.certificado ? '' : '<input data-aj="' + i + '" style="min-width:14rem" placeholder="obrigatória se ajustar">') + '</td>' +
+            '<td>' + (x.certificado ? bdgCert(x.certificado.situacao) : '<span class="mut">—</span>') + '</td></tr>';
+        }).join('') + '</tbody></table></div><div class="acoes"><button class="btn" id="cgGerar">🎖 Gerar certificados selecionados</button><button class="btn sec" id="cgPrev">👁 Prévia com o primeiro selecionado</button></div><div id="cgRes"></div>';
+      $('#cgAll').onchange = function () { var v = this.checked; $$('[data-cg]').forEach(function (x) { x.checked = v; }); };
+      var sel = function () { return $$('[data-cg]:checked').map(function (x) { return l[+x.getAttribute('data-cg')]; }); };
+      $('#cgPrev').onclick = function () {
+        var s = sel()[0]; if (!s) return toast('Selecione um monitor.', 'av');
+        var i = l.indexOf(s), hh = $('[data-ah="' + i + '"]').value.replace(',', '.');
+        call('certPrevia', { id_semestre: sem, id_monitor: s.id_monitor, horas: hh }, { timeout: 120000 }).then(function (r) { baixarB64(r); toast('Prévia baixada (não registrada, sem validade).', 'ok'); }).catch(falha);
+      };
+      $('#cgGerar').onclick = function () {
+        var s = sel(); if (!s.length) return toast('Selecione ao menos um monitor.', 'av');
+        var ajustes = {};
+        s.forEach(function (x) { var i = l.indexOf(x), hh = $('[data-ah="' + i + '"]').value.replace(',', '.').trim(); if (hh) ajustes[x.id_monitor] = { horas: hh, justificativa: $('[data-aj="' + i + '"]').value }; });
+        confirmar('Gerar certificados', 'Gerar ' + s.length + ' certificado(s) do semestre ' + esc(sem) + '? Eles irão para aprovação da coordenação.', 'Gerar').then(function (okk) {
+          if (!okk) return;
+          var ids = s.map(function (x) { return x.id_monitor; }), lotes = [], res = [];
+          for (var k = 0; k < ids.length; k += 12) lotes.push(ids.slice(k, k + 12));
+          var seq = lotes.reduce(function (p, lt, n) {
+            return p.then(function () { $('#cgRes').innerHTML = '<div class="aviso">Gerando lote ' + (n + 1) + ' de ' + lotes.length + '…</div>'; return call('certGerar', { id_semestre: sem, ids: lt, ajustes: ajustes }, { timeout: 330000 }).then(function (r) { res = res.concat(r.resultados); }); });
+          }, Promise.resolve());
+          seq.then(function () {
+            var nomes = {}; l.forEach(function (x) { nomes[x.id_monitor] = x.nome; });
+            $('#cgRes').innerHTML = '<div class="aviso ' + (res.some(function (x) { return x.erro; }) ? 'av' : 'ok') + '">' + res.map(function (x) { return esc(nomes[x.id_monitor] || x.id_monitor) + ': ' + (x.erro ? '<b>não gerado</b> — ' + esc(x.erro) : 'gerado (' + esc(x.codigo) + ')'); }).join('<br>') + '</div>';
+            painel();
+          }).catch(falha);
+        });
+      };
+    }).catch(function (e) { $('#ctCalc').innerHTML = '<div class="aviso er">' + esc(e.message) + '</div>'; });
+  }
+  function abaAssinar(c) {
+    var p = S._certPainel || {};
+    c.innerHTML = '<div class="card"><h2>1. Aprovar</h2><p class="peq mut">Confira nome, período e carga horária. Aprovados seguem para assinatura; devolvidos são cancelados para correção (ficam no histórico).</p><div id="asAprov"></div></div>' +
+      '<div class="card"><h2>2. Assinar com a conta GOV.BR</h2><ol class="peq"><li>Baixe o lote (ZIP) com os PDFs aprovados. <b>Não renomeie os arquivos</b>: o código no nome identifica cada certificado.</li>' +
+      '<li>Abra o <a target="_blank" rel="noopener" href="' + esc(p.url_assinador || cfg('url_assinador') || 'https://assinador.iti.br') + '">assinador oficial GOV.BR</a>, entre com a sua conta (nível prata ou ouro) e assine cada PDF. O sistema não recebe nem guarda sua senha.</li>' +
+      '<li>Baixe os PDFs assinados e envie-os no passo 3.</li></ol><div class="acoes"><button class="btn" id="asZip">⬇ Baixar lote para assinar (ZIP)</button></div></div>' +
+      '<div class="card"><h2>3. Enviar os PDFs assinados</h2><p class="peq mut">O sistema confere se cada arquivo contém assinatura digital antes de aceitar. A validade jurídica pode ser conferida no <a target="_blank" rel="noopener" href="' + esc(p.url_validador || 'https://validar.iti.gov.br') + '">validador oficial do ITI</a>.</p>' +
+      '<input type="file" id="asArq" accept="application/pdf" multiple><div class="acoes"><button class="btn" id="asEnv">⬆ Enviar assinados</button></div><div id="asRes"></div></div>' +
+      '<div class="card"><h2>4. Disponibilizar aos monitores</h2><p class="peq mut">Libera o download do PDF assinado em “Meus certificados”.</p><div id="asDisp"></div></div>';
+    var ldA = function () {
+      call('certListar', { id_semestre: sem, situacao: 'Aguardando aprovação' }).then(function (l) {
+        $('#asAprov').innerHTML = tabela(l, [{ k: 'nome_monitor', t: 'Monitor(a)' }, { t: 'Período', f: function (x) { return dBr(x.periodo_inicio) + ' a ' + dBr(x.periodo_fim); } }, { t: 'Horas', num: 1, f: function (x) { return horasBr(x.carga_horaria_final) + (x.justificativa_ajuste ? ' *' : ''); } }, { t: '', f: function (x) { return '<button class="btn peq sec" data-v="' + esc(x.id_certificado) + '">Ver PDF</button>'; } }], { check: 1, vazio: 'Nada aguardando aprovação.' }) +
+          (l.length ? '<div class="acoes"><button class="btn" id="asOk">✓ Aprovar selecionados</button><button class="btn perigo" id="asDev">Devolver selecionados</button></div><p class="peq mut">* carga horária ajustada com justificativa (veja em Detalhes).</p>' : '');
+        bindTabela($('#asAprov'), l, {});
+        on($('#asAprov'), '[data-v]', 'click', function (e, b) { call('certBaixar', { id_certificado: b.getAttribute('data-v'), versao: 'gerado' }).then(function (r) { baixarB64(r); }).catch(falha); });
+        if ($('#asOk')) $('#asOk').onclick = function () { var s = selecionados($('#asAprov'), l); if (!s.length) return toast('Selecione.', 'av'); call('certAprovar', { ids: s.map(function (x) { return x.id_certificado; }) }).then(function (r) { toast(r.processados + ' aprovado(s).', 'ok'); ldA(); painel(); }).catch(falha); };
+        if ($('#asDev')) $('#asDev').onclick = function () { var s = selecionados($('#asAprov'), l); if (!s.length) return toast('Selecione.', 'av'); pedirTexto('Devolver para correção', 'Motivo', true).then(function (t) { if (t) call('certAprovar', { ids: s.map(function (x) { return x.id_certificado; }), decisao: 'Devolver', observacao: t }).then(function () { toast('Devolvido(s).', 'ok'); ldA(); painel(); }).catch(falha); }); };
+      }).catch(falha);
+      call('certListar', { id_semestre: sem, situacao: 'Assinado' }).then(function (l) {
+        $('#asDisp').innerHTML = tabela(l, [{ k: 'nome_monitor', t: 'Monitor(a)' }, { k: 'codigo_verificacao', t: 'Código' }, { t: 'Recebido em', f: function (x) { return dhBr(x.assinado_em); } }], { check: 1, vazio: 'Nenhum certificado assinado aguardando liberação.' }) +
+          (l.length ? '<div class="acoes"><button class="btn" id="asLib">Disponibilizar selecionados</button></div>' : '');
+        bindTabela($('#asDisp'), l, {});
+        if ($('#asLib')) $('#asLib').onclick = function () { var s = selecionados($('#asDisp'), l); if (!s.length) return toast('Selecione.', 'av'); call('certDisponibilizar', { ids: s.map(function (x) { return x.id_certificado; }) }).then(function (r) { toast(r.processados + ' disponibilizado(s).', 'ok'); ldA(); painel(); }).catch(falha); };
+      }).catch(falha);
+    };
+    ldA();
+    $('#asZip').onclick = function () { call('certLoteAssinatura', { id_semestre: sem }, { timeout: 180000 }).then(function (r) { baixarB64(r, 'application/zip'); toast(r.quantidade + ' arquivo(s) no lote.', 'ok'); }).catch(falha); };
+    $('#asEnv').onclick = function () {
+      var fs = Array.prototype.slice.call($('#asArq').files || []); if (!fs.length) return toast('Escolha os PDFs assinados.', 'av');
+      Promise.all(fs.map(lerArquivoB64)).then(function (arqs) {
+        var lotes = [], res = []; for (var k = 0; k < arqs.length; k += 5) lotes.push(arqs.slice(k, k + 5));
+        return lotes.reduce(function (p, lt) { return p.then(function () { return call('certEnviarAssinados', { arquivos: lt }, { timeout: 180000 }).then(function (r) { res = res.concat(r.resultados); }); }); }, Promise.resolve()).then(function () {
+          $('#asRes').innerHTML = '<div class="aviso ' + (res.every(function (x) { return x.ok; }) ? 'ok' : 'av') + '">' + res.map(function (x) { return esc(x.arquivo) + ': ' + (x.ok ? 'recebido ✓' : '<b>recusado</b> — ' + esc(x.erro)); }).join('<br>') + '</div>';
+          $('#asArq').value = ''; ldA(); painel();
+        });
+      }).catch(falha);
+    };
+  }
+  function abaModelo(c) {
+    var p = S._certPainel || {};
+    c.innerHTML = '<div class="card"><h2>Modelo em uso</h2>' + (p.modelo ? '<p><b>' + esc(p.modelo.nome) + '</b> — <a target="_blank" rel="noopener" href="' + esc(p.modelo.url) + '">abrir no Google Docs</a></p><p class="peq">' + esc(p.modelo.campos || '').replace(/\n/g, '<br>') + '</p>' : '<p class="mut">Nenhum.</p>') +
+      '<div class="acoes"><button class="btn sec" id="mdPrev">👁 Prévia (dados de exemplo)</button></div></div>' +
+      '<div class="card"><h2>Importar modelo institucional</h2><p class="peq mut">Use um documento do Google Docs com os campos entre chaves duplas. O original não é alterado: o sistema guarda uma cópia versionada. Arquivo .docx: abra no Drive e use “Arquivo › Salvar como Documentos Google” antes de importar. Não insira imagem de assinatura no modelo — a assinatura é feita depois, pelo GOV.BR.</p>' +
+      '<p class="peq"><b>Campos disponíveis:</b> {{NOME}} {{RA}} {{FUNCAO}} {{PROJETO}} {{SIGLA}} {{INSTITUICAO}} {{CURSO}} {{LOCAL}} {{SEMESTRE}} {{PERIODO}} {{DATA_INICIO}} {{DATA_FIM}} {{CARGA_HORARIA}} {{COORDENADOR}} {{CARGO_COORDENADOR}} {{PROFESSOR}} {{CIDADE_UF}} {{DATA_EMISSAO}} {{DATA_EMISSAO_EXTENSO}} {{CODIGO}} {{URL_VERIFICACAO}} {{QR}} (QR em parágrafo próprio).</p>' +
+      '<div class="form"><label class="campo wide"><span>Link do modelo (Google Docs)</span><input id="mdUrl" placeholder="https://docs.google.com/document/d/..."></label><label class="campo"><span>Nome</span><input id="mdNome"></label></div>' +
+      '<div class="acoes"><button class="btn" id="mdImp">Importar</button><button class="btn sec" id="mdPad">Criar modelo padrão do sistema</button><a class="btn sec" href="#/t/MODELOS_DOCUMENTO">Todos os modelos (versões)</a></div></div>';
+    $('#mdPrev').onclick = function () { call('certPrevia', { id_semestre: sem }, { timeout: 120000 }).then(function (r) { baixarB64(r); }).catch(falha); };
+    $('#mdImp').onclick = function () { call('modeloImportar', { url: $('#mdUrl').value, nome: $('#mdNome').value }, { timeout: 120000 }).then(function (r) { toast('Modelo importado (' + r.campos.length + ' campos)' + (r.ativo === 'SIM' ? ' e ativado.' : '. Ative-o em “Todos os modelos” para usar.'), 'ok'); if (r.desconhecidos.length) toast('Campos não reconhecidos: ' + r.desconhecidos.join(', '), 'av', 8000); painel().then(function () { abaModelo(c); }); }).catch(falha); };
+    $('#mdPad').onclick = function () { call('modeloPadraoCriar', {}, { timeout: 120000 }).then(function (r) { toast('Modelo padrão criado' + (r.ativo === 'SIM' ? ' e ativado.' : '.'), 'ok'); painel().then(function () { abaModelo(c); }); }).catch(falha); };
+  }
+  bindAbas(m, function (x) { q.aba = x; abrir(x); });
+  painel().then(function () { abrir(q.aba || 'emitidos'); });
+};
+
+PAGINAS.meuscert = function () {
+  return call('certListar', {}).then(function (l) {
+    var m = view('<h1>Meus certificados</h1>' + tabela(l, [{ k: 'id_semestre', t: 'Semestre' }, { t: 'Período', f: function (x) { return dBr(x.periodo_inicio) + ' a ' + dBr(x.periodo_fim); } }, { t: 'Horas', num: 1, f: function (x) { return horasBr(x.carga_horaria_final); } },
+      { t: 'Situação', f: function (x) { return bdgCert(x.situacao); } }, { t: '', f: function (x) { return x.pode_baixar ? '<button class="btn peq" data-b="' + esc(x.id_certificado) + '">⬇ Baixar PDF assinado</button>' : '<span class="peq mut">em processamento</span>'; } }],
+      { vazio: 'Ainda não há certificados emitidos para você.' }) + '<p class="peq mut">O certificado é assinado eletronicamente pela coordenação (GOV.BR). A autenticidade pode ser conferida pelo código ou QR impresso no documento.</p>');
+    on(m, '[data-b]', 'click', function (e, b) { call('certBaixar', { id_certificado: b.getAttribute('data-b') }, { timeout: 90000 }).then(function (r) { baixarB64(r); }).catch(falha); });
+  });
+};
+
+/* =====================================================================
+   FREQUÊNCIA — relatórios mensais/semestrais, adesão e exportação
+   ===================================================================== */
+PAGINAS.frequencia = function () {
+  var h = '<h1>Frequência</h1><div class="filtros"><label class="campo"><span>Período</span><select id="frTipo">' + opts([{ id: 'mes', label: 'Mensal' }, { id: 'sem', label: 'Semestral' }], 'mes') + '</select></label>' +
+    '<label class="campo"><span>Mês</span><input type="month" id="frMes" value="' + hoje().substring(0, 7) + '"></label>' +
+    '<label class="campo"><span>Semestre</span><select id="frSem">' + opts(refs('SEMESTRES') || [], cfg('semestre_atual')) + '</select></label>' +
+    '<label class="campo"><span>Turma</span><select id="frTur">' + opts(refs('TURMAS') || [], '', 'Todas') + '</select></label></div>' +
+    '<div class="acoes"><button class="btn" id="frVer">Ver</button>' + (eAdmin() ? '<button class="btn sec" id="frDoc">📄 Gerar relatório (Docs + PDF)</button>' : '') + '<button class="btn sec" id="frCsv">⬇ CSV frequência</button><button class="btn sec" id="frCh">⬇ CSV carga horária</button><button class="btn sec" id="frSes">⬇ CSV sessões</button></div><div id="frR"></div>';
+  var m = view(h);
+  var par = function () { var p = { id_turma: $('#frTur').value }; if ($('#frTipo').value === 'mes') p.mes = $('#frMes').value; else p.id_semestre = $('#frSem').value; return p; };
+  var csv = function (tipo) { var p = par(); p.tipo = tipo; if (tipo !== 'frequencia') p.id_semestre = $('#frSem').value; call('exportarCsv', p).then(function (r) { baixarArquivo(r.nome, new Blob([r.conteudo], { type: 'text/csv;charset=utf-8' })); }).catch(falha); };
+  $('#frVer').onclick = function () {
+    call('frequenciaRelatorio', par()).then(function (d) {
+      var cls = { Boa: 'ok', 'Atenção': 'av', Baixa: 'er' };
+      $('#frR').innerHTML = '<div class="tiles">' + tile(d.geral.sessoes, 'Sessões realizadas') + tile(d.geral.participantes, 'Participantes com registro') + tile(pct(d.geral.media), 'Frequência média') + tile(d.geral.baixa, 'Com baixa frequência') + '</div>' +
+        d.turmas.map(function (t) {
+          return '<h2>' + esc(t.nome) + ' <span class="peq mut">' + t.sessoes + ' sessão(ões)</span></h2>' + tabela(t.participantes, [{ k: 'nome', t: 'Participante' }, { k: 'presencas', t: 'Presenças', num: 1 }, { k: 'faltas', t: 'Faltas', num: 1 }, { k: 'justificadas', t: 'Justificadas', num: 1 }, { t: 'Frequência', num: 1, f: function (x) { return x.freq === null ? '—' : pct(x.freq); } }, { t: 'Classificação', f: function (x) { return x.classe ? '<span class="bdg ' + cls[x.classe] + '">' + esc(x.classe) + '</span>' : ''; } }]);
+        }).join('') + '<p class="peq mut">' + esc(d.periodo.rotulo) + ': ' + dBr(d.periodo.ini) + ' a ' + dBr(d.periodo.fim) + '. Considera apenas sessões realizadas e registradas no sistema. Boa ≥ ' + pct(d.limiares.boa) + '; atenção ≥ ' + pct(d.limiares.atencao) + '.</p>';
+    }).catch(function (e) { $('#frR').innerHTML = '<div class="aviso er">' + esc(e.message) + '</div>'; });
+  };
+  if ($('#frDoc')) $('#frDoc').onclick = function () { gerarDoc('docFrequencia', par()); };
+  $('#frCsv').onclick = function () { csv('frequencia'); }; $('#frCh').onclick = function () { csv('carga_horaria'); }; $('#frSes').onclick = function () { csv('sessoes'); };
+};
+
+/* =====================================================================
+   IMPORTAÇÃO de registros de sessões (documentos de evolução do Drive)
+   ===================================================================== */
+PAGINAS.importacao = function () {
+  var h = '<h1>Importar registros de sessões</h1><p class="peq mut">Lê documentos de evolução (Google Docs) sem alterá-los, identifica data, turma e os nomes registrados, e propõe o paciente correspondente. Só correspondências exatas vêm pré-confirmadas; as demais aguardam a sua decisão. Nomes ausentes no documento <b>não</b> viram falta.</p>' +
+    '<div class="card"><div class="form"><label class="campo wide"><span>Links dos documentos (um por linha) ou da pasta</span><textarea id="imL" rows="4"></textarea></label>' +
+    '<label class="campo"><span>Ano (se o título trouxer só dia/mês)</span><input id="imA" value="' + esc((cfg('semestre_atual') || hoje()).substring(0, 4)) + '"></label>' +
+    '<label class="campo"><span>Semestre das turmas</span><select id="imS">' + opts(refs('SEMESTRES') || [], cfg('semestre_atual')) + '</select></label></div>' +
+    '<div class="acoes"><button class="btn" id="imLer">📥 Ler documentos</button><a class="btn sec" href="#/t/IMPORTACAO_REGISTROS">Ver todos os registros importados</a></div><div id="imDocs"></div></div>' +
+    '<div class="card"><h2>Conciliação pendente</h2><div id="imPend"><div class="vazio">Carregando…</div></div></div>';
+  var m = view(h);
+  var pacsOrd = (refs('PACIENTES') || []).slice().sort(function (a, b) { return a.label.localeCompare(b.label, 'pt-BR'); });
+  var carregar = function () {
+    call('importacaoResumo', {}).then(function (r) {
+      var l = r.pendentes;
+      $('#imPend').innerHTML = '<p class="peq">Total: ' + r.total + ' · aplicados: ' + r.aplicados + ' · por decisão: ' + Object.keys(r.porDecisao).map(function (k) { return esc(k) + ' ' + r.porDecisao[k]; }).join(', ') + '</p>' +
+        (l.length ? '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Data / turma</th><th>Nome no documento</th><th>Situação</th><th>Sugestão (confiança)</th><th>Decisão</th><th>Paciente</th><th>Turma</th></tr></thead><tbody>' + l.map(function (x, i) {
+          return '<tr><td>' + dBr(x.data) + '<br><span class="peq mut">' + esc(x.turma) + '</span></td><td><b>' + esc(x.nome) + '</b><br><a class="peq" target="_blank" rel="noopener" href="' + esc(x.url) + '">' + esc(x.arquivo) + '</a></td><td>' + badgeSit(x.status) + '</td>' +
+            '<td>' + (x.sugerido ? esc(refLabel('PACIENTES', x.sugerido)) + ' <span class="bdg av">' + esc(x.confianca) + '</span>' : '<span class="mut">—</span>') + '<br><span class="peq mut">' + esc(x.criterio) + '</span></td>' +
+            '<td><select data-d="' + i + '">' + opts(['Pendente', 'Confirmar sugestão', 'Outro paciente', 'Ignorar'], 'Pendente') + '</select></td>' +
+            '<td><select data-p="' + i + '">' + opts(pacsOrd, x.sugerido, '—') + '</select></td><td><select data-t="' + i + '">' + opts(refs('TURMAS') || [], '', 'do paciente') + '</select></td></tr>';
+        }).join('') + '</tbody></table></div>' : '<div class="vazio">Nenhuma pendência.</div>') +
+        '<div class="acoes">' + (l.length ? '<button class="btn" id="imSalvar">Salvar decisões</button>' : '') + '<button class="btn sec" id="imAplicar">✓ Aplicar registros confirmados à frequência</button></div><div id="imRes"></div>';
+      if ($('#imSalvar')) $('#imSalvar').onclick = function () {
+        var itens = l.map(function (x, i) {
+          var d = $('[data-d="' + i + '"]').value, p = $('[data-p="' + i + '"]').value, t = $('[data-t="' + i + '"]').value;
+          if (d === 'Pendente') return null;
+          if (d === 'Confirmar sugestão' && p && p !== x.sugerido) d = 'Outro paciente';
+          return { id_importacao: x.id_importacao, decisao: d, id_paciente_final: p, id_turma: t || undefined };
+        }).filter(Boolean);
+        if (!itens.length) return toast('Nenhuma decisão alterada.', 'av');
+        call('importacaoDecidir', { itens: itens }).then(function (r) { toast(r.decididos + ' decisão(ões) salva(s).', 'ok'); carregar(); }).catch(falha);
+      };
+      $('#imAplicar').onclick = function () {
+        confirmar('Aplicar à frequência', 'Criar as sessões (nas datas dos documentos) e os registros de frequência confirmados? Registros já existentes não são duplicados.', 'Aplicar').then(function (okk) {
+          if (okk) call('importacaoAplicar', {}, { timeout: 330000 }).then(function (r) { $('#imRes').innerHTML = '<div class="aviso ok">Aplicados: ' + r.aplicados + ' · já existiam: ' + r.jaExistiam + ' · sessões criadas: ' + r.sessoesCriadas.length + (r.semTurma.length ? ' · <b>sem turma identificada: ' + r.semTurma.length + '</b> (informe a turma e aplique de novo)' : '') + '</div>'; carregar(); }).catch(falha);
+        });
+      };
+    }).catch(falha);
+  };
+  $('#imLer').onclick = function () {
+    var txt = $('#imL').value.trim(); if (!txt) return toast('Cole os links.', 'av');
+    var linhas = txt.split(/\s+/).filter(Boolean), pasta = linhas.length === 1 && /folders\//.test(linhas[0]) ? (linhas[0].match(/folders\/([-\w]+)/) || [])[1] : '';
+    call('importacaoLer', pasta ? { pasta_id: pasta, ano: $('#imA').value, id_semestre: $('#imS').value } : { ids: linhas, ano: $('#imA').value, id_semestre: $('#imS').value }, { timeout: 330000 }).then(function (r) {
+      $('#imDocs').innerHTML = '<div class="aviso ok">Lote ' + esc(r.lote) + ': ' + r.registros + ' registro(s) novo(s).</div>' + tabela(r.documentos, [{ t: 'Documento', f: function (x) { return esc(x.nome || x.id); } }, { t: 'Data', f: function (x) { return x.data ? dBr(x.data) : '<b>não identificada</b>'; } }, { k: 'turma', t: 'Turma' }, { k: 'registros', t: 'Nomes', num: 1 }, { t: '', f: function (x) { return x.erro ? '<span class="bdg er">' + esc(x.erro) + '</span>' : ''; } }]);
+      carregar();
+    }).catch(falha);
+  };
+  carregar();
+};
+
+/* =====================================================================
+   REVISÃO CADASTRAL — duplicidades e nomes incompletos
+   ===================================================================== */
+PAGINAS.revisao = function () {
+  return call('listar', { tabela: 'REVISAO_CADASTRAL', limite: 500 }).then(function (r) {
+    var l = r.rows;
+    var m = view('<h1>Revisão cadastral</h1><p class="peq mut">Nada é mesclado automaticamente. “Consolidar” transfere todos os registros do cadastro duplicado para o mantido, preserva o duplicado (marcado como consolidado) e registra na auditoria a lista exata do que foi movido. Use somente com evidência de que é a mesma pessoa.</p>' +
+      tabela(l, [{ k: 'tipo', t: 'Pendência' }, { t: 'Cadastro A', f: function (x) { return '<a href="#/paciente/' + esc(x.id_a) + '">' + esc(x.id_a) + '</a> ' + esc(x.nome_a) + '<br><span class="peq mut">' + esc(x.turma_a) + '</span>'; } },
+        { t: 'Cadastro B', f: function (x) { return x.id_b ? '<a href="#/paciente/' + esc(x.id_b) + '">' + esc(x.id_b) + '</a> ' + esc(x.nome_b) + '<br><span class="peq mut">' + esc(x.turma_b) + '</span>' : ''; } },
+        { k: 'criterio', t: 'Critério' }, { t: 'Decisão', f: function (x) { return badgeSit(x.decisao); } },
+        { t: '', f: function (x, i) { if (x.decisao && x.decisao !== 'Pendente') return '<span class="peq mut">' + esc(x.decidido_por || '') + '</span>';
+          return x.id_b ? '<button class="btn peq" data-c="' + esc(x.id_revisao) + '">Consolidar</button> <button class="btn peq sec" data-dif="' + esc(x.id_revisao) + '">Pessoas diferentes</button>'
+            : '<button class="btn peq" data-n="' + esc(x.id_revisao) + '">Completar nome</button>'; } }], { vazio: 'Nenhuma pendência de revisão.' }));
+    var porId = {}; l.forEach(function (x) { porId[x.id_revisao] = x; });
+    on(m, '[data-c]', 'click', function (e, b) {
+      var x = porId[b.getAttribute('data-c')];
+      modal('Consolidar cadastros', '<div class="form"><label class="campo"><span>Manter o cadastro</span><select id="cnM">' + opts([{ id: x.id_a, label: x.id_a + ' ' + x.nome_a }, { id: x.id_b, label: x.id_b + ' ' + x.nome_b }], x.id_a) + '</select></label>' +
+        '<label class="campo wide"><span>Evidência de que é a mesma pessoa (obrigatória)</span><textarea id="cnJ"></textarea></label></div>',
+        [{ t: 'Cancelar', cls: 'sec' }, { t: 'Consolidar', cls: 'perigo', fn: function (cx) { var man = $('#cnM', cx).value, out = man === x.id_a ? x.id_b : x.id_a; return call('pacienteConsolidar', { id_manter: man, id_consolidar: out, justificativa: $('#cnJ', cx).value }).then(function (r) { toast('Consolidado: ' + r.consolidado + ' → ' + r.mantido, 'ok'); rotear(); }); } }]);
+    });
+    on(m, '[data-dif]', 'click', function (e, b) { pedirTexto('Pessoas diferentes', 'Evidência / observação', true).then(function (t) { if (t) call('salvar', { tabela: 'REVISAO_CADASTRAL', registro: { id_revisao: b.getAttribute('data-dif'), decisao: 'Pessoas diferentes', observacoes: t } }).then(function () { toast('Registrado.', 'ok'); rotear(); }).catch(falha); }); });
+    on(m, '[data-n]', 'click', function (e, b) {
+      var x = porId[b.getAttribute('data-n')];
+      modal('Completar nome — ' + x.id_a, '<p>Nome atual: <b>' + esc(x.nome_a) + '</b>. O nome original fica preservado no cadastro.</p><div class="form"><label class="campo wide"><span>Nome completo</span><input id="nnN"></label><label class="campo wide"><span>Fonte (documento/registro em que o nome completo aparece)</span><input id="nnF"></label></div>',
+        [{ t: 'Cancelar', cls: 'sec' }, { t: 'Salvar', fn: function (cx) { return call('pacienteCompletarNome', { id_paciente: x.id_a, nome: $('#nnN', cx).value, fonte: $('#nnF', cx).value }).then(function () { toast('Nome atualizado.', 'ok'); rotear(); }); } }]);
+    });
+  });
+};
+
+/* =====================================================================
+   PROJETOS E ACESSOS (administrador geral)
+   ===================================================================== */
+PAGINAS.projetos = function () {
+  return call('dashboard', { consolidado: true }).then(function (d) {
+    view('<h1>Projetos e acessos</h1><p class="peq mut">Cada projeto tem participantes, turmas, frequência, documentos, modelos e certificados próprios. O projeto em uso é escolhido no topo da tela. Administradores gerais acessam todos; os demais usuários acessam os projetos liberados em “Acessos por projeto”, com o perfil definido ali.</p>' +
+      '<div class="acoes"><a class="btn" href="#/t/PROJETOS/novo">+ Novo projeto</a><a class="btn sec" href="#/t/PROJETOS">Editar projetos</a><a class="btn sec" href="#/t/USUARIOS_PROJETOS">Acessos por projeto</a><a class="btn sec" href="#/config">Usuários</a></div>' +
+      '<h2>Visão consolidada</h2>' + tabela(d.projetos || [], [{ k: 'sigla', t: 'Sigla' }, { k: 'nome', t: 'Projeto' }, { t: 'Situação', f: function (x) { return badgeSit(x.situacao); } }, { k: 'participantes_ativos', t: 'Participantes ativos', num: 1 }, { k: 'monitores_ativos', t: 'Monitores ativos', num: 1 }, { k: 'sessoes_realizadas', t: 'Sessões realizadas', num: 1 }, { k: 'certificados', t: 'Certificados', num: 1 }]) +
+      '<div class="card"><h2>Como criar um novo projeto</h2><ol class="peq"><li>“+ Novo projeto”: nome, sigla (usada nos códigos de verificação), tipo, coordenação que assina, regra de carga horária e se usa o módulo clínico.</li><li>Troque para o projeto no seletor do topo e cadastre semestres/turmas, participantes e monitores.</li><li>Em “Acessos por projeto”, libere cada usuário com o perfil no projeto (monitor: informe o código do monitor naquele projeto; coordenação que assina: marque “Aprova e assina certificados”).</li><li>Em Certificados › Modelo, importe o modelo institucional do projeto.</li></ol></div>');
+  });
+};
 
 /* =====================================================================
    ALERTAS
@@ -1970,15 +2364,7 @@ PAGINAS.config = function (a, q) {
         } }]);
       } });
     }).catch(falha);
-    else if (x === 'revisao') call('listar', { tabela: 'REVISAO_CADASTRAL', limite: 500 }).then(function (r) {
-      c.innerHTML = '<div class="aviso in">Possíveis duplicidades e nomes incompletos identificados na migração. Nada é mesclado ou excluído automaticamente: registre a decisão após conferir com a equipe.</div>' +
-        tabela(r.rows, [{ k: 'tipo', t: 'Tipo' }, { t: 'Cadastros', f: function (x) { return [[x.id_a, x.nome_a, x.turma_a], [x.id_b, x.nome_b, x.turma_b]].filter(function (z) { return z[0]; }).map(function (z) { return '<a href="#/paciente/' + esc(z[0]) + '">' + esc(z[0] + ' — ' + (z[1] || refLabel('PACIENTES', z[0]))) + '</a>' + (z[2] ? ' <span class="mut peq">(' + esc(z[2]) + ')</span>' : ''); }).join('<br>'); } }, { k: 'criterio', t: 'Critério' }, { t: 'Decisão', f: function (x) { return badgeSit(x.decisao === 'Pendente' ? 'Pendente' : x.decisao); } }, { t: '', f: function (x) { return '<button class="btn peq sec" data-dc="' + esc(x.id_revisao) + '">Registrar decisão</button>'; } }], { vazio: 'Nada para revisar.' });
-      on(c, '[data-dc]', 'click', function (e, b) {
-        var it = r.rows.filter(function (x) { return x.id_revisao === b.getAttribute('data-dc'); })[0];
-        modal('Revisão cadastral', '<p><b>' + esc(it.tipo) + '</b>: ' + esc([it.id_a && it.id_a + ' ' + (it.nome_a || ''), it.id_b && it.id_b + ' ' + (it.nome_b || '')].filter(Boolean).join(' / ')) + '</p><p class="peq mut">' + esc(it.criterio || '') + '</p><div class="form"><label class="campo"><span>Decisão</span><select id="rvD">' + opts(lista('decisao_revisao'), it.decisao) + '</select></label><label class="campo wide"><span>Observações</span><textarea id="rvO">' + esc(it.observacoes || '') + '</textarea></label></div><p class="peq mut">Nada é mesclado ou apagado. Se forem a mesma pessoa, decida com a equipe qual cadastro seguirá ativo e marque o outro como Inativo, com observação; o histórico de ambos é preservado. Para “Nome completado”, corrija o nome no cadastro do paciente (a alteração fica na auditoria).</p>',
-          [{ t: 'Cancelar', cls: 'sec' }, { t: 'Salvar', fn: function (cx) { return call('salvar', { tabela: 'REVISAO_CADASTRAL', registro: { id_revisao: it.id_revisao, decisao: $('#rvD', cx).value, observacoes: $('#rvO', cx).value } }).then(function () { toast('Decisão registrada.', 'ok'); abrir('revisao'); }); } }]);
-      });
-    }).catch(falha);
+    else if (x === 'revisao') c.innerHTML = '<div class="aviso in">A revisão cadastral (duplicidades e nomes incompletos) tem página própria, com consolidação rastreável e preenchimento de nome com fonte.</div><div class="acoes"><a class="btn" href="#/revisao">Abrir Revisão cadastral</a></div>';
     else if (x === 'conferencia') call('listar', { tabela: 'MIGRACAO_CONFERENCIA', limite: 500, ordenar: 'id' }).then(function (r) {
       c.innerHTML = '<p class="peq mut">Conferências automáticas feitas na migração da planilha original (que permanece inalterada).</p>' + tabela(r.rows, colunasPadrao('MIGRACAO_CONFERENCIA'));
     }).catch(falha);

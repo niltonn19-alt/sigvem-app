@@ -1402,7 +1402,7 @@ function pacQr(c, p) {
 /* =====================================================================
    MONITORES (professor)
    ===================================================================== */
-var CAMPOS_MON = ['nome', 'registro_academico', 'email', 'telefone', 'fase_atual', 'data_ingresso', 'data_desligamento', 'funcao', 'carga_horaria_prevista', 'documentos_entregues', 'situacao', 'observacoes_professor'];
+var CAMPOS_MON = ['nome', 'registro_academico', 'email', 'telefone', 'fase_atual', 'data_ingresso', 'data_desligamento', 'funcao', 'carga_horaria_prevista', 'documentos_entregues', 'situacao', 'observacoes_professor', 'cpf', 'tratamento_certificado'];
 PAGINAS.monitores = function () {
   return call('monitoresListar').then(function (l) {
     var m = view('<div class="acoes" style="justify-content:space-between;margin-top:0"><h1 style="margin:0">Monitores</h1><a class="btn" href="#/monitor/novo">+ Novo monitor</a></div>' +
@@ -1433,8 +1433,23 @@ PAGINAS.monitor = function (a, q) {
     var abrir = function (x) {
       var c = $('#mdCont');
       if (x === 'cadastro') {
-        c.innerHTML = '<div class="card">' + formHtml(edit, mo) + '<div class="acoes"><button class="btn" id="mdSalvar">Salvar</button></div></div>';
-        $('#mdSalvar').onclick = function () { var r = lerForm(c, edit); r.id_monitor = mo.id_monitor; call('monitorSalvar', { registro: r }).then(function () { toast('Cadastro atualizado.', 'ok'); }).catch(falha); };
+        c.innerHTML = '<div class="card">' + formHtml(edit, mo) + '<p class="peq mut">CPF: usado somente no certificado de monitoria (finalidade institucional definida pela coordenação); visível apenas para administradores, fora de nomes de arquivo, exportações e auditoria. Tratamento: define “a aluna … Monitora” ou “o aluno … Monitor” no certificado.</p><div class="acoes"><button class="btn" id="mdSalvar">Salvar</button></div><div id="mdCert"></div></div>';
+        $('#mdSalvar').onclick = function () {
+          var r = lerForm(c, edit); r.id_monitor = mo.id_monitor;
+          call('monitorSalvar', { registro: r }).then(function (x) {
+            toast('Cadastro atualizado.', 'ok');
+            var d = (x && x.certificados_desatualizados) || [];
+            $('#mdCert').innerHTML = d.length ? '<div class="aviso av">O certificado deste monitor ficou desatualizado (' + d.map(function (k) { return esc(k.id_semestre); }).join(', ') + '). ' +
+              d.map(function (k) { return '<button class="btn peq" data-atc="' + esc(k.id_semestre) + '">Atualizar certificado ' + esc(k.id_semestre) + '</button>'; }).join(' ') + '</div>' : '';
+            on($('#mdCert'), '[data-atc]', 'click', function (e, b) {
+              b.disabled = true;
+              call('certAutoMonitor', { id_semestre: b.getAttribute('data-atc'), id_monitor: mo.id_monitor }, { timeout: 180000 }).then(function (st) {
+                toast(st.atualizados || st.gerados ? 'Nova versão gerada e encaminhada para assinatura.' : (st.pendencias.length ? 'Pendência: ' + st.pendencias[0].motivos.join('; ') : 'Nada mudou no certificado.'), st.pendencias.length ? 'av' : 'ok', 8000);
+                $('#mdCert').innerHTML = '';
+              }).catch(function (e) { b.disabled = false; falha(e); });
+            });
+          }).catch(falha);
+        };
       } else if (x === 'turmas') {
         c.innerHTML = tabela(mo.turmas, [{ k: 'turma', t: 'Turma (vínculo ativo)' }, { t: '', f: function (t) { return '<button class="btn peq sec" data-enc="' + esc(t.id_vinculo) + '">Encerrar vínculo</button>'; } }], { vazio: 'Sem vínculo ativo com turmas.' }) +
           '<div class="card" style="margin-top:1rem"><h3>Vincular a uma turma</h3><div class="form"><label class="campo"><span>Turma</span><select id="mvT">' + opts((refs('TURMAS') || []).filter(function (t) { return t.situacao === 'Ativa'; }), '', '—') + '</select></label>' +
@@ -1840,7 +1855,10 @@ function formGenerico(t, id, q) {
       var reg = lerForm(m, campos);
       fixos.forEach(function (k) { reg[k] = rec[k]; });
       if (!novo) reg[mt.idField] = rec[mt.idField];
-      call('salvar', { tabela: t, registro: reg }).then(function () { toast('Registro salvo.', 'ok'); go(volta); }).catch(falha);
+      call('salvar', { tabela: t, registro: reg }).then(function (x) {
+        toast('Registro salvo.', 'ok'); go(volta);
+        if (x && x._certificados) certAutoDisparar(x._certificados);
+      }).catch(falha);
     };
   });
 }
@@ -2023,6 +2041,27 @@ function paginaVerificar(cod) {
 /* =====================================================================
    CERTIFICADOS (administração e coordenação)
    ===================================================================== */
+/**
+ * Chamado ao salvar um semestre com data de término: mostra o aviso do servidor e já inicia o processamento
+ * (o gatilho de tempo do servidor conclui o lote se esta chamada for interrompida).
+ */
+function certAutoDisparar(info) {
+  var pend = /^Pendência/.test(info.mensagem || ''), agend = /agendados/.test(info.mensagem || '');
+  toast(info.mensagem || 'Certificados enfileirados.', pend ? 'av' : 'ok', 9000);
+  if (!info.agendado || pend || agend || !eAdmin()) return;
+  call('certAutoProcessar', {}, { timeout: 330000, silencioso: true }).then(function (r) {
+    if (r.emAndamento) return;
+    (r.relatorios || []).filter(function (s) { return s.id_semestre === info.id_semestre; }).forEach(function (s) {
+      var partes = [];
+      if (s.gerados) partes.push(s.gerados + ' gerado(s)');
+      if (s.atualizados) partes.push(s.atualizados + ' atualizado(s)');
+      if (s.inalterados) partes.push(s.inalterados + ' sem alteração');
+      if (s.pendencias.length) partes.push(s.pendencias.length + ' pendência(s)');
+      toast('Certificados ' + s.id_semestre + ': ' + (s.bloqueio ? 'não emitidos — ' + s.bloqueio : (partes.join(', ') || s.situacao)) + '. Detalhes em Certificados.', s.bloqueio || s.pendencias.length ? 'av' : 'ok', 10000);
+    });
+  }).catch(function () { /* o gatilho do servidor conclui o lote */ });
+}
+
 var SIT_CERT_CLS = { 'Aguardando aprovação': 'av', 'Aguardando assinatura': 'in', 'Assinado': 'ok', 'Disponibilizado': 'ok', 'Cancelado': 'er', 'Reemitido': '', 'Gerado': 'in' };
 function bdgCert(s) { return s ? '<span class="bdg ' + (SIT_CERT_CLS[s] || '') + '">' + esc(s) + '</span>' : ''; }
 function horasBr(h) { return h === null || h === undefined || h === '' ? '—' : String(Math.round(Number(h) * 10) / 10).replace('.', ','); }
@@ -2091,7 +2130,54 @@ PAGINAS.certificados = function (a, q) {
     $('#ctFS').onchange = ld; ld();
     $('#ctCsv').onclick = function () { call('exportarCsv', { tipo: 'certificados', id_semestre: sem }).then(function (r) { baixarArquivo(r.nome, new Blob([r.conteudo], { type: 'text/csv;charset=utf-8' })); }).catch(falha); };
   }
+  /** Modelo institucional em PDF: geração automática no encerramento do semestre (sem seleção de monitores). */
+  function abaAuto(c) {
+    c.innerHTML = '<div class="vazio">Carregando…</div>';
+    call('certAutoSituacao', { id_semestre: sem }).then(function (s) {
+      var u = s.ultimo_lote, se = s.semestre || {};
+      var h = '<div class="card"><h2>Geração automática no encerramento do semestre</h2>' +
+        '<p class="peq mut">Ao salvar a data de término do semestre em <a href="#/t/SEMESTRES/' + encodeURIComponent(sem) + '">Semestres</a>, o sistema gera o certificado de cada monitor vinculado ao semestre sobre a cópia fiel do modelo institucional e encaminha todos para a assinatura da coordenação. ' +
+        'Salvar de novo com os mesmos dados não duplica; correções geram nova versão apenas dos certificados afetados.</p>' +
+        '<p>Período: <b>' + (se.data_inicio ? dBr(se.data_inicio) : '<span class="bdg er">início não cadastrado</span>') + '</b> a <b>' + (se.data_fim ? dBr(se.data_fim) : '<span class="bdg av">término não cadastrado</span>') + '</b>' +
+        (s.carga_horaria ? ' · Carga horária: <b>' + esc(s.carga_horaria.txt) + ' horas</b> <span class="peq mut">(' + esc(s.carga_horaria.origem) + ')</span>' : '') + '</p>' +
+        (s.bloqueio ? '<div class="aviso av"><b>Pendência do lote:</b> ' + esc(s.bloqueio) + '.</div>' : '') +
+        (u ? '<p class="peq">Último processamento: ' + esc(dhBr(u.fim || u.inicio)) + ' — <b>' + esc(u.situacao) + '</b>' + (u.situacao === 'Agendado' ? ' para ' + dBr(u.agendado_para) : '') +
+          ' · gerados ' + u.gerados + ' · atualizados ' + u.atualizados + ' · sem alteração ' + u.inalterados + ' · pendências ' + u.pendencias.length + '</p>' +
+          (u.avisos && u.avisos.length ? '<div class="aviso in peq">' + u.avisos.map(esc).join('<br>') + '</div>' : '') : '<p class="peq mut">Nenhum processamento neste semestre ainda.</p>') +
+        '<div class="acoes"><button class="btn" id="caProc">↻ Processar o semestre agora</button><button class="btn sec" id="caPrevM">👁 Prévia do modelo (dados de exemplo)</button></div></div>';
+      h += tabela(s.monitores, [
+        { k: 'nome', t: 'Monitor(a)' }, { k: 'cpf', t: 'CPF' },
+        { t: 'Tratamento', f: function (x) { return esc(x.tratamento) + (x.tratamento_origem !== 'cadastro do monitor' ? ' <span class="bdg av" title="' + esc(x.tratamento_origem) + '">confirmar</span>' : ''); } },
+        { t: 'Pendências', f: function (x) { return x.pendencias.length ? '<span class="bdg er">' + esc(x.pendencias.join('; ')) + '</span>' : '—'; } },
+        { t: 'Certificado', f: function (x) {
+          var k = x.certificado; if (!k) return '<span class="mut">não gerado</span>';
+          return bdgCert(k.situacao) + (k.versao ? ' <span class="peq mut">v' + esc(k.versao) + '</span>' : '') + (k.desatualizado ? ' <span class="bdg av">desatualizado</span>' : '') +
+            (k.diagramacao && k.diagramacao !== 'igual ao modelo' ? '<br><span class="peq mut">' + esc(k.diagramacao) + '</span>' : ''); } },
+        { t: '', f: function (x) {
+          var b = '';
+          if (!x.pendencias.length) b += '<button class="btn peq sec" data-pv="' + esc(x.id_monitor) + '">Prévia</button> ';
+          if (!x.pendencias.length && (!x.certificado || x.certificado.desatualizado)) b += '<button class="btn peq" data-up="' + esc(x.id_monitor) + '">' + (x.certificado ? 'Atualizar certificado' : 'Gerar certificado') + '</button> ';
+          return b + '<a class="btn peq sec" href="#/monitor/' + esc(x.id_monitor) + '">Cadastro</a>'; } }
+      ], { vazio: 'Nenhum monitor vinculado a turmas do semestre ' + esc(sem) + '.' });
+      c.innerHTML = h;
+      $('#caProc').onclick = function () {
+        this.disabled = true; toast('Processando o semestre… (pode levar alguns minutos)', 'in', 6000);
+        call('certAutoProcessar', { id_semestre: sem }, { timeout: 330000 }).then(function (r) {
+          toast(r.emAndamento ? r.mensagem : 'Processamento concluído.', 'ok'); painel(); abaAuto(c);
+        }).catch(function (e) { falha(e); abaAuto(c); });
+      };
+      $('#caPrevM').onclick = function () { call('certAutoPrevia', { id_semestre: sem }, { timeout: 120000 }).then(function (r) { baixarB64(r); }).catch(falha); };
+      on(c, '[data-pv]', 'click', function (e, b) { call('certAutoPrevia', { id_semestre: sem, id_monitor: b.getAttribute('data-pv') }, { timeout: 120000 }).then(function (r) { baixarB64(r); toast('Prévia baixada (não registrada, sem validade).', 'ok'); }).catch(falha); });
+      on(c, '[data-up]', 'click', function (e, b) {
+        b.disabled = true;
+        call('certAutoMonitor', { id_semestre: sem, id_monitor: b.getAttribute('data-up') }, { timeout: 180000 }).then(function (st) {
+          toast(st.pendencias.length ? 'Pendência: ' + st.pendencias[0].motivos.join('; ') : 'Certificado gerado e encaminhado para assinatura.', st.pendencias.length ? 'av' : 'ok', 8000); painel(); abaAuto(c);
+        }).catch(function (e2) { b.disabled = false; falha(e2); });
+      });
+    }).catch(function (e) { c.innerHTML = '<div class="aviso er">' + esc(e.message) + '</div>'; });
+  }
   function abaGerar(c) {
+    if (S._certPainel && S._certPainel.automatico) return abaAuto(c);
     c.innerHTML = '<p class="peq mut">A carga horária vem dos registros reais do sistema, pela regra do projeto (ponto validado, sessões com presença ou semanas de atividade). Ajuste só com justificativa: fica registrado no certificado, na memória de cálculo e na auditoria.</p><div id="ctCalc"><div class="vazio">Calculando…</div></div>';
     call('certCalcular', { id_semestre: sem }).then(function (l) {
       if (!l.length) { $('#ctCalc').innerHTML = '<div class="vazio">Nenhum monitor com vínculo ou registro no semestre ' + esc(sem) + '.</div>'; return; }
@@ -2131,15 +2217,25 @@ PAGINAS.certificados = function (a, q) {
     }).catch(function (e) { $('#ctCalc').innerHTML = '<div class="aviso er">' + esc(e.message) + '</div>'; });
   }
   function abaAssinar(c) {
-    var p = S._certPainel || {};
-    c.innerHTML = '<div class="card"><h2>1. Aprovar</h2><p class="peq mut">Confira nome, período e carga horária. Aprovados seguem para assinatura; devolvidos são cancelados para correção (ficam no histórico).</p><div id="asAprov"></div></div>' +
-      '<div class="card"><h2>2. Assinar com a conta GOV.BR</h2><ol class="peq"><li>Baixe o lote (ZIP) com os PDFs aprovados. <b>Não renomeie os arquivos</b>: o código no nome identifica cada certificado.</li>' +
-      '<li>Abra o <a target="_blank" rel="noopener" href="' + esc(p.url_assinador || cfg('url_assinador') || 'https://assinador.iti.br') + '">assinador oficial GOV.BR</a>, entre com a sua conta (nível prata ou ouro) e assine cada PDF. O sistema não recebe nem guarda sua senha.</li>' +
-      '<li>Baixe os PDFs assinados e envie-os no passo 3.</li></ol><div class="acoes"><button class="btn" id="asZip">⬇ Baixar lote para assinar (ZIP)</button></div></div>' +
+    var p = S._certPainel || {}, auto = !!p.automatico;
+    c.innerHTML = (auto ? '<div class="card"><h2>1. Conferir os certificados gerados</h2><p class="peq mut">Gerados automaticamente no encerramento do semestre e ainda <b>não assinados</b>. Abra cada PDF e confira nome, CPF, período e carga horária. Se algo estiver errado, corrija o cadastro do monitor ou do semestre: o sistema gera nova versão só dos certificados afetados (a anterior fica em “Substituídos”).</p><div id="asConf"></div></div>' +
+        '<div class="card"><h2>Aprovação (certificados do fluxo anterior)</h2><div id="asAprov"></div></div>'
+      : '<div class="card"><h2>1. Aprovar</h2><p class="peq mut">Confira nome, período e carga horária. Aprovados seguem para assinatura; devolvidos são cancelados para correção (ficam no histórico).</p><div id="asAprov"></div></div>') +
+      '<div class="card"><h2>2. Assinar com a conta GOV.BR</h2><ol class="peq"><li>Baixe o lote (ZIP) com os PDFs ' + (auto ? 'aguardando assinatura. Cada arquivo tem o nome completo do monitor.' : 'aprovados. <b>Não renomeie os arquivos</b>: o código no nome identifica cada certificado.') + '</li>' +
+      '<li>Abra o <a target="_blank" rel="noopener" href="' + esc(p.url_assinador || cfg('url_assinador') || 'https://assinador.iti.br') + '">assinador oficial GOV.BR</a>, entre com a sua conta (nível prata ou ouro) e assine os PDFs. O sistema não recebe nem guarda sua senha. ' +
+      'A assinatura é pessoal da coordenação: o sistema só prepara os arquivos. O assinador costuma aceitar alguns arquivos por vez (não há confirmação oficial de assinatura em lote ilimitada); se necessário, assine em grupos.</li>' +
+      '<li>Baixe os PDFs assinados e envie-os no passo 3' + (auto ? ' — o sistema reconhece cada certificado pelo conteúdo, mesmo que o assinador mude o nome do arquivo.' : '.') + '</li></ol><div class="acoes"><button class="btn" id="asZip">⬇ Baixar lote para assinar (ZIP)</button></div></div>' +
       '<div class="card"><h2>3. Enviar os PDFs assinados</h2><p class="peq mut">O sistema confere se cada arquivo contém assinatura digital antes de aceitar. A validade jurídica pode ser conferida no <a target="_blank" rel="noopener" href="' + esc(p.url_validador || 'https://validar.iti.gov.br') + '">validador oficial do ITI</a>.</p>' +
       '<input type="file" id="asArq" accept="application/pdf" multiple><div class="acoes"><button class="btn" id="asEnv">⬆ Enviar assinados</button></div><div id="asRes"></div></div>' +
       '<div class="card"><h2>4. Disponibilizar aos monitores</h2><p class="peq mut">Libera o download do PDF assinado em “Meus certificados”.</p><div id="asDisp"></div></div>';
     var ldA = function () {
+      if (auto) call('certListar', { id_semestre: sem, situacao: 'Aguardando assinatura' }).then(function (l) {
+        $('#asConf').innerHTML = tabela(l, [{ k: 'nome_monitor', t: 'Monitor(a)' }, { t: 'Período', f: function (x) { return dBr(x.periodo_inicio) + ' a ' + dBr(x.periodo_fim); } },
+          { t: 'Versão', f: function (x) { return esc(x.versao || '1') + (x.diagramacao && x.diagramacao !== 'igual ao modelo' ? ' <span class="peq mut" title="' + esc(x.diagramacao) + '">ⓘ</span>' : ''); } },
+          { t: 'Situação', f: function () { return '<span class="bdg av">Gerado — não assinado</span>'; } },
+          { t: '', f: function (x) { return '<button class="btn peq sec" data-v="' + esc(x.id_certificado) + '">Ver PDF</button>'; } }], { vazio: 'Nenhum certificado aguardando assinatura.' });
+        on($('#asConf'), '[data-v]', 'click', function (e, b) { call('certBaixar', { id_certificado: b.getAttribute('data-v'), versao: 'gerado' }, { timeout: 90000 }).then(function (r) { baixarB64(r); }).catch(falha); });
+      }).catch(falha);
       call('certListar', { id_semestre: sem, situacao: 'Aguardando aprovação' }).then(function (l) {
         $('#asAprov').innerHTML = tabela(l, [{ k: 'nome_monitor', t: 'Monitor(a)' }, { t: 'Período', f: function (x) { return dBr(x.periodo_inicio) + ' a ' + dBr(x.periodo_fim); } }, { t: 'Horas', num: 1, f: function (x) { return horasBr(x.carga_horaria_final) + (x.justificativa_ajuste ? ' *' : ''); } }, { t: '', f: function (x) { return '<button class="btn peq sec" data-v="' + esc(x.id_certificado) + '">Ver PDF</button>'; } }], { check: 1, vazio: 'Nada aguardando aprovação.' }) +
           (l.length ? '<div class="acoes"><button class="btn" id="asOk">✓ Aprovar selecionados</button><button class="btn perigo" id="asDev">Devolver selecionados</button></div><p class="peq mut">* carga horária ajustada com justificativa (veja em Detalhes).</p>' : '');
@@ -2162,7 +2258,7 @@ PAGINAS.certificados = function (a, q) {
       Promise.all(fs.map(lerArquivoB64)).then(function (arqs) {
         var lotes = [], res = []; for (var k = 0; k < arqs.length; k += 5) lotes.push(arqs.slice(k, k + 5));
         return lotes.reduce(function (p, lt) { return p.then(function () { return call('certEnviarAssinados', { arquivos: lt }, { timeout: 180000 }).then(function (r) { res = res.concat(r.resultados); }); }); }, Promise.resolve()).then(function () {
-          $('#asRes').innerHTML = '<div class="aviso ' + (res.every(function (x) { return x.ok; }) ? 'ok' : 'av') + '">' + res.map(function (x) { return esc(x.arquivo) + ': ' + (x.ok ? 'recebido ✓' : '<b>recusado</b> — ' + esc(x.erro)); }).join('<br>') + '</div>';
+          $('#asRes').innerHTML = '<div class="aviso ' + (res.every(function (x) { return x.ok; }) ? 'ok' : 'av') + '">' + res.map(function (x) { return esc(x.arquivo) + ': ' + (x.ok ? 'recebido ✓' + (x.monitor ? ' — ' + esc(x.monitor) : '') + (x.criterio ? ' <span class="peq mut">(' + esc(x.criterio) + ')</span>' : '') : '<b>recusado</b> — ' + esc(x.erro)); }).join('<br>') + '</div>';
           $('#asArq').value = ''; ldA(); painel();
         });
       }).catch(falha);
@@ -2170,13 +2266,30 @@ PAGINAS.certificados = function (a, q) {
   }
   function abaModelo(c) {
     var p = S._certPainel || {};
-    c.innerHTML = '<div class="card"><h2>Modelo em uso</h2>' + (p.modelo ? '<p><b>' + esc(p.modelo.nome) + '</b> — <a target="_blank" rel="noopener" href="' + esc(p.modelo.url) + '">abrir no Google Docs</a></p><p class="peq">' + esc(p.modelo.campos || '').replace(/\n/g, '<br>') + '</p>' : '<p class="mut">Nenhum.</p>') +
+    var pdfCard = '<div class="card"><h2>Modelo institucional em PDF (geração automática)</h2>' +
+      (p.automatico && p.modelo ? '<p><b>' + esc(p.modelo.nome) + '</b>' + (p.modelo.url ? ' — <a target="_blank" rel="noopener" href="' + esc(p.modelo.url) + '">abrir modelo-base</a>' : '') + '</p>' +
+        '<p class="peq">Tratamento padrão: ' + esc(p.modelo.tratamento_padrao || 'o do texto original do modelo') + ' (altere em <a href="#/t/MODELOS_DOCUMENTO">Todos os modelos</a>; o cadastro de cada monitor prevalece).</p>' +
+        '<p class="peq mut">Somente nome, CPF, datas de início e término (e, se cadastrados, tratamento e carga horária do semestre) são substituídos. Textos, logotipos, cores, fontes, alinhamento e espaço da assinatura são os do modelo original, que não é alterado.</p>'
+        : '<p class="mut">Nenhum modelo PDF ativo: os certificados seguem o fluxo com modelo do Google Docs.</p>') +
+      '<p class="peq mut">Para registrar ou trocar: gere o modelo-base e o layout com <code>ferramentas/preparar_modelo_certificado.py</code> a partir do PDF exportado do Canva, envie os dois arquivos para a pasta restrita do Drive e informe os links abaixo. O sistema confere a integridade e faz uma geração de teste antes de ativar.</p>' +
+      '<div class="form"><label class="campo wide"><span>PDF modelo-base (Drive)</span><input id="mpPdf" placeholder="https://drive.google.com/file/d/..."></label>' +
+      '<label class="campo wide"><span>Layout (JSON, Drive)</span><input id="mpLay" placeholder="https://drive.google.com/file/d/..."></label>' +
+      '<label class="campo"><span>Nome</span><input id="mpNome" placeholder="Certificado de monitoria (Canva)"></label></div>' +
+      '<div class="acoes"><button class="btn" id="mpReg">Registrar modelo PDF</button>' + (p.automatico ? '<button class="btn sec" id="mpPrev">👁 Prévia (dados de exemplo)</button>' : '') + '</div></div>';
+    c.innerHTML = pdfCard + '<div class="card"><h2>Modelo do Google Docs (fluxo anterior)</h2>' + (p.modelo && !p.automatico ? '<p><b>' + esc(p.modelo.nome) + '</b> — <a target="_blank" rel="noopener" href="' + esc(p.modelo.url) + '">abrir no Google Docs</a></p><p class="peq">' + esc(p.modelo.campos || '').replace(/\n/g, '<br>') + '</p>' : '<p class="mut">Nenhum.</p>') +
       '<div class="acoes"><button class="btn sec" id="mdPrev">👁 Prévia (dados de exemplo)</button></div></div>' +
       '<div class="card"><h2>Importar modelo institucional</h2><p class="peq mut">Use um documento do Google Docs com os campos entre chaves duplas. O original não é alterado: o sistema guarda uma cópia versionada. Arquivo .docx: abra no Drive e use “Arquivo › Salvar como Documentos Google” antes de importar. Não insira imagem de assinatura no modelo — a assinatura é feita depois, pelo GOV.BR.</p>' +
       '<p class="peq"><b>Campos disponíveis:</b> {{NOME}} {{RA}} {{FUNCAO}} {{PROJETO}} {{SIGLA}} {{INSTITUICAO}} {{CURSO}} {{LOCAL}} {{SEMESTRE}} {{PERIODO}} {{DATA_INICIO}} {{DATA_FIM}} {{CARGA_HORARIA}} {{COORDENADOR}} {{CARGO_COORDENADOR}} {{PROFESSOR}} {{CIDADE_UF}} {{DATA_EMISSAO}} {{DATA_EMISSAO_EXTENSO}} {{CODIGO}} {{URL_VERIFICACAO}} {{QR}} (QR em parágrafo próprio).</p>' +
       '<div class="form"><label class="campo wide"><span>Link do modelo (Google Docs)</span><input id="mdUrl" placeholder="https://docs.google.com/document/d/..."></label><label class="campo"><span>Nome</span><input id="mdNome"></label></div>' +
       '<div class="acoes"><button class="btn" id="mdImp">Importar</button><button class="btn sec" id="mdPad">Criar modelo padrão do sistema</button><a class="btn sec" href="#/t/MODELOS_DOCUMENTO">Todos os modelos (versões)</a></div></div>';
     $('#mdPrev').onclick = function () { call('certPrevia', { id_semestre: sem }, { timeout: 120000 }).then(function (r) { baixarB64(r); }).catch(falha); };
+    if ($('#mpPrev')) $('#mpPrev').onclick = function () { call('certAutoPrevia', { id_semestre: sem }, { timeout: 120000 }).then(function (r) { baixarB64(r); }).catch(falha); };
+    $('#mpReg').onclick = function () {
+      var b = this; b.disabled = true;
+      call('modeloPdfRegistrar', { url_pdf: $('#mpPdf').value, url_layout: $('#mpLay').value, nome: $('#mpNome').value }, { timeout: 180000 }).then(function (r) {
+        toast('Modelo PDF registrado e ativado' + (r && r.diagramacao ? ' (teste: ' + r.diagramacao + ')' : '') + '.', 'ok', 8000); painel().then(function () { abaModelo(c); });
+      }).catch(function (e) { b.disabled = false; falha(e); });
+    };
     $('#mdImp').onclick = function () { call('modeloImportar', { url: $('#mdUrl').value, nome: $('#mdNome').value }, { timeout: 120000 }).then(function (r) { toast('Modelo importado (' + r.campos.length + ' campos)' + (r.ativo === 'SIM' ? ' e ativado.' : '. Ative-o em “Todos os modelos” para usar.'), 'ok'); if (r.desconhecidos.length) toast('Campos não reconhecidos: ' + r.desconhecidos.join(', '), 'av', 8000); painel().then(function () { abaModelo(c); }); }).catch(falha); };
     $('#mdPad').onclick = function () { call('modeloPadraoCriar', {}, { timeout: 120000 }).then(function (r) { toast('Modelo padrão criado' + (r.ativo === 'SIM' ? ' e ativado.' : '.'), 'ok'); painel().then(function () { abaModelo(c); }); }).catch(falha); };
   }
@@ -2188,7 +2301,7 @@ PAGINAS.meuscert = function () {
   return call('certListar', {}).then(function (l) {
     var m = view('<h1>Meus certificados</h1>' + tabela(l, [{ k: 'id_semestre', t: 'Semestre' }, { t: 'Período', f: function (x) { return dBr(x.periodo_inicio) + ' a ' + dBr(x.periodo_fim); } }, { t: 'Horas', num: 1, f: function (x) { return horasBr(x.carga_horaria_final); } },
       { t: 'Situação', f: function (x) { return bdgCert(x.situacao); } }, { t: '', f: function (x) { return x.pode_baixar ? '<button class="btn peq" data-b="' + esc(x.id_certificado) + '">⬇ Baixar PDF assinado</button>' : '<span class="peq mut">em processamento</span>'; } }],
-      { vazio: 'Ainda não há certificados emitidos para você.' }) + '<p class="peq mut">O certificado é assinado eletronicamente pela coordenação (GOV.BR). A autenticidade pode ser conferida pelo código ou QR impresso no documento.</p>');
+      { vazio: 'Ainda não há certificados emitidos para você.' }) + '<p class="peq mut">O certificado é assinado eletronicamente pela coordenação (GOV.BR) e só fica disponível depois de assinado. A autenticidade da assinatura pode ser conferida no <a target="_blank" rel="noopener" href="https://validar.iti.gov.br">validador oficial do ITI</a>.</p>');
     on(m, '[data-b]', 'click', function (e, b) { call('certBaixar', { id_certificado: b.getAttribute('data-b') }, { timeout: 90000 }).then(function (r) { baixarB64(r); }).catch(falha); });
   });
 };

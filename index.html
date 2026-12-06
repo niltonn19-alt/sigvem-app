@@ -1,0 +1,2020 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0B4F6C">
+<title>SIG-VEM — Vida em Movimento</title>
+<!--
+  SIG-VEM — aplicativo web (arquivo único).
+  Funciona de dois modos:
+   1) servido pelo Apps Script (doGet)  -> chamadas via google.script.run.api(...)
+   2) hospedado em página HTTPS estática (ex.: GitHub Pages) -> chamadas via fetch POST ao /exec (doPost).
+      O modo 2 é o recomendado nos celulares, pois permite a câmera ao vivo para leitura dos QR Codes.
+  Bibliotecas (processamento 100% no navegador; nenhum dado é enviado a terceiros):
+   qrcode-generator 1.4.4 (gera QR), jsQR 1.4.0 (lê QR), Chart.js 4.4.1 (gráficos).
+-->
+<script>
+  /* Modo hospedado: informe aqui o endereço /exec da implantação do Apps Script (ou configure na tela de login). */
+  window.SIGVEM_API_URL = window.SIGVEM_API_URL || '';
+</script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+:root{
+  --pri:#0B4F6C; --pri-2:#0d6186; --pri-claro:#e6f0f5; --ac:#F28C28; --ac-esc:#b85f0b;
+  --tx:#191919; --tx2:#555b61; --borda:#d6dadf; --fundo:#f4f6f8; --sup:#ffffff;
+  --ok:#0a7d1d; --ok-bg:#e5f5e8; --av:#8a5a00; --av-bg:#fff4d6; --er:#b42318; --er-bg:#fde8e7; --in:#0b5cad; --in-bg:#e6f0fb;
+  --r:12px; --sombra:0 1px 2px rgba(0,0,0,.06),0 2px 8px rgba(0,0,0,.05);
+  color-scheme: light;
+}
+*{box-sizing:border-box}
+html{font-size:17px;-webkit-text-size-adjust:100%}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:var(--tx);background:var(--fundo);line-height:1.45}
+a{color:var(--pri-2)}
+h1{font-size:1.45rem;margin:.2rem 0 1rem}
+h2{font-size:1.15rem;margin:1.3rem 0 .6rem}
+h3{font-size:1rem;margin:1rem 0 .4rem}
+.mut{color:var(--tx2)} .peq{font-size:.86rem} .neg{font-weight:700} .dir{text-align:right} .centro{text-align:center}
+.oculto{display:none!important}
+/* layout */
+#topo{position:sticky;top:0;z-index:30;background:var(--pri);color:#fff;display:flex;align-items:center;gap:.6rem;padding:.55rem .9rem;padding-top:calc(.55rem + env(safe-area-inset-top))}
+#topo .marca{font-weight:800;letter-spacing:.3px;font-size:1.05rem}
+#topo .marca small{font-weight:500;opacity:.85;margin-left:.35rem}
+#topo .esp{flex:1}
+#topo .usr{font-size:.85rem;opacity:.95;text-align:right;line-height:1.2}
+#topo button{background:transparent;border:1px solid rgba(255,255,255,.45);color:#fff;border-radius:10px;padding:.35rem .7rem;font-size:.9rem;min-height:40px}
+#btMenu{display:none}
+#estrutura{display:flex;min-height:calc(100vh - 56px)}
+#lateral{width:250px;flex:0 0 250px;background:var(--sup);border-right:1px solid var(--borda);padding:.6rem .5rem 2rem;overflow-y:auto;position:sticky;top:56px;height:calc(100vh - 56px)}
+#lateral .grp{font-size:.72rem;text-transform:uppercase;letter-spacing:.6px;color:var(--tx2);margin:.9rem .6rem .25rem}
+#lateral a{display:flex;align-items:center;gap:.5rem;padding:.55rem .7rem;border-radius:10px;color:var(--tx);text-decoration:none;font-size:.95rem}
+#lateral a:hover{background:var(--pri-claro)}
+#lateral a.ativo{background:var(--pri);color:#fff;font-weight:600}
+#lateral a .bdg{margin-left:auto}
+main{flex:1;min-width:0;padding:1rem 1.1rem 6rem;max-width:1200px}
+#inferior{display:none}
+@media (max-width:960px){
+  #btMenu{display:inline-block}
+  #lateral{position:fixed;left:0;top:0;bottom:0;height:100vh;z-index:60;transform:translateX(-105%);transition:transform .18s;box-shadow:0 0 30px rgba(0,0,0,.25);padding-top:calc(1rem + env(safe-area-inset-top))}
+  #lateral.aberto{transform:none}
+  #veu{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:55}
+  main{padding:.8rem .75rem 7rem}
+  #inferior{display:flex;position:fixed;bottom:0;left:0;right:0;z-index:40;background:var(--sup);border-top:1px solid var(--borda);padding-bottom:env(safe-area-inset-bottom)}
+  #inferior a{flex:1;text-align:center;padding:.5rem .2rem .55rem;font-size:.78rem;color:var(--tx2);text-decoration:none;display:flex;flex-direction:column;align-items:center;gap:2px;min-height:56px;justify-content:center}
+  #inferior a .ic{font-size:1.25rem;line-height:1}
+  #inferior a.ativo{color:var(--pri);font-weight:700}
+  #inferior a.scan{color:#fff;background:var(--ac);margin:-14px .35rem 6px;border-radius:16px;box-shadow:0 2px 10px rgba(242,140,40,.45)}
+  #topo .usr{display:none}
+}
+/* componentes */
+.card{background:var(--sup);border:1px solid var(--borda);border-radius:var(--r);padding:1rem;box-shadow:var(--sombra);margin-bottom:1rem}
+.card>h2:first-child,.card>h3:first-child{margin-top:0}
+.grade{display:grid;gap:1rem;grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
+.tiles{display:grid;gap:.7rem;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));margin-bottom:1rem}
+.tile{background:var(--sup);border:1px solid var(--borda);border-radius:var(--r);padding:.75rem .85rem}
+.tile .v{font-size:1.65rem;font-weight:750;line-height:1.1}
+.tile .v.nd{font-size:.95rem;font-weight:600;color:var(--tx2)}
+.tile .l{font-size:.82rem;color:var(--tx2);margin-top:.2rem}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:.4rem;border:1px solid var(--pri);background:var(--pri);color:#fff;border-radius:10px;padding:.6rem 1rem;font-size:1rem;font-weight:600;min-height:48px;cursor:pointer;text-decoration:none;font-family:inherit}
+.btn:hover{background:var(--pri-2)}
+.btn.sec{background:var(--sup);color:var(--pri)}
+.btn.sec:hover{background:var(--pri-claro)}
+.btn.ac{background:var(--ac);border-color:var(--ac);color:#1d1200}
+.btn.ac:hover{background:#f59b45}
+.btn.perigo{background:var(--sup);color:var(--er);border-color:#e7a7a1}
+.btn.perigo:hover{background:var(--er-bg)}
+.btn.peq{min-height:38px;padding:.35rem .7rem;font-size:.88rem}
+.btn.gde{min-height:64px;font-size:1.15rem;padding:.8rem 1.3rem;border-radius:14px}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+.acoes{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.6rem 0}
+.bdg{display:inline-block;border-radius:999px;padding:.08rem .55rem;font-size:.78rem;font-weight:650;background:#eef1f4;color:#3d444b;white-space:nowrap}
+.bdg.ok{background:var(--ok-bg);color:var(--ok)} .bdg.av{background:var(--av-bg);color:var(--av)} .bdg.er{background:var(--er-bg);color:var(--er)} .bdg.in{background:var(--in-bg);color:var(--in)}
+.aviso{border-radius:10px;padding:.7rem .9rem;margin:.6rem 0;border:1px solid}
+.aviso.in{background:var(--in-bg);border-color:#b9d3f2;color:#0a3f75}
+.aviso.av{background:var(--av-bg);border-color:#f1d68f;color:#5c3d00}
+.aviso.er{background:var(--er-bg);border-color:#f2b8b5;color:#7a1a12}
+.aviso.ok{background:var(--ok-bg);border-color:#a8dcb1;color:#0b5418}
+.vazio{padding:1.2rem;text-align:center;color:var(--tx2);border:1px dashed var(--borda);border-radius:10px;background:#fafbfc}
+/* formulários */
+.form{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:.75rem 1rem}
+.campo{display:flex;flex-direction:column;gap:.25rem;font-size:.9rem;color:var(--tx2)}
+.campo.wide{grid-column:1/-1}
+.campo>span{font-weight:600;overflow-wrap:anywhere}
+.campo{min-width:0}
+.req{color:var(--er)}
+input,select,textarea{font:inherit;font-size:1rem;color:var(--tx);border:1px solid #b9c0c7;border-radius:10px;padding:.55rem .65rem;background:#fff;min-height:48px;width:100%}
+textarea{min-height:90px;resize:vertical}
+input:focus,select:focus,textarea:focus{outline:3px solid rgba(11,79,108,.25);border-color:var(--pri)}
+input[type=checkbox]{width:22px;height:22px;min-height:0}
+.ro{padding:.55rem .1rem;color:var(--tx);min-height:40px;white-space:pre-wrap}
+.filtros{display:flex;flex-wrap:wrap;gap:.5rem;align-items:flex-end;margin-bottom:.8rem}
+.filtros .campo{min-width:150px;flex:1 1 150px}
+/* tabelas */
+.tbl-wrap{overflow-x:auto;border:1px solid var(--borda);border-radius:10px;background:var(--sup)}
+table.tbl{border-collapse:collapse;width:100%;font-size:.92rem}
+.tbl th{position:sticky;top:0;background:#f0f3f6;text-align:left;font-weight:650;padding:.55rem .6rem;border-bottom:1px solid var(--borda);white-space:nowrap}
+.tbl td{padding:.5rem .6rem;border-bottom:1px solid #edf0f2;vertical-align:top}
+.tbl tr.clic{cursor:pointer}
+.tbl tr.clic:hover td{background:#f6f9fb}
+.tbl td.num,.tbl th.num{text-align:right;font-variant-numeric:tabular-nums}
+/* abas */
+.abas{display:flex;gap:.3rem;overflow-x:auto;border-bottom:1px solid var(--borda);margin:.5rem 0 1rem}
+.abas button{border:0;background:transparent;padding:.65rem .85rem;font:inherit;font-size:.95rem;color:var(--tx2);border-bottom:3px solid transparent;white-space:nowrap;min-height:46px;cursor:pointer}
+.abas button.ativo{color:var(--pri);border-bottom-color:var(--pri);font-weight:700}
+/* modal e toast */
+#modal{position:fixed;inset:0;background:rgba(10,20,30,.45);z-index:90;display:flex;align-items:center;justify-content:center;padding:1rem}
+#modal .cx{background:var(--sup);border-radius:16px;max-width:640px;width:100%;max-height:92vh;overflow:auto;padding:1.1rem 1.1rem .9rem;box-shadow:0 10px 40px rgba(0,0,0,.25)}
+#modal .cx h2{margin-top:0}
+#toasts{position:fixed;left:50%;transform:translateX(-50%);bottom:84px;z-index:95;display:flex;flex-direction:column;gap:.4rem;width:min(92vw,520px)}
+.toast{padding:.75rem 1rem;border-radius:12px;color:#fff;background:#24292f;box-shadow:0 4px 16px rgba(0,0,0,.2);font-weight:600}
+.toast.ok{background:#0a7d1d}.toast.er{background:#b42318}.toast.av{background:#8a5a00}
+#carregando{position:fixed;top:0;left:0;right:0;height:3px;z-index:100;background:linear-gradient(90deg,var(--ac),var(--pri),var(--ac));background-size:200% 100%;animation:cg 1s linear infinite}
+@keyframes cg{to{background-position:-200% 0}}
+/* scanner e chamada */
+.contadores{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.5rem;margin:.5rem 0 .8rem}
+.contadores div{background:var(--sup);border:1px solid var(--borda);border-radius:12px;padding:.5rem .25rem;text-align:center;min-width:0}
+.contadores b{display:block;font-size:1.6rem;line-height:1.1}
+.contadores span{display:block;font-size:.74rem;color:var(--tx2);overflow-wrap:anywhere;line-height:1.15}
+@media (max-width:380px){.contadores{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.scan-area{position:relative;background:#0e1418;border-radius:14px;overflow:hidden;aspect-ratio:4/3;max-height:52vh;width:100%}
+.scan-area video{width:100%;height:100%;object-fit:cover;display:block}
+.scan-area .mira{position:absolute;inset:14% 22%;border:3px solid rgba(255,255,255,.85);border-radius:18px;box-shadow:0 0 0 9999px rgba(0,0,0,.25)}
+.scan-area .msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#dfe7ec;text-align:center;padding:1rem;font-size:.95rem}
+.resultado{border-radius:16px;padding:1rem 1.1rem;margin:.7rem 0;border:2px solid;display:flex;gap:.9rem;align-items:center;min-height:86px}
+.resultado .sinal{font-size:2.2rem;width:3rem;text-align:center;flex:0 0 3rem;font-weight:800}
+.resultado .nome{font-size:1.3rem;font-weight:800;line-height:1.2}
+.resultado.ok{background:var(--ok-bg);border-color:#53b863;color:#0b4a15}
+.resultado.in{background:var(--in-bg);border-color:#7fb0e6;color:#0a3f75}
+.resultado.av{background:var(--av-bg);border-color:#e7bd4f;color:#5c3d00}
+.resultado.er{background:var(--er-bg);border-color:#ee8b84;color:#7a1a12}
+.resultado.pend{background:#f2f3f5;border-color:#aab1b8;color:#30363d}
+.lista-p{list-style:none;margin:0;padding:0}
+.lista-p li{display:flex;align-items:center;gap:.6rem;padding:.6rem .3rem;border-bottom:1px solid #edf0f2}
+.lista-p li .n{flex:1;min-width:0}
+.lista-p li .n b{display:block;overflow:hidden;text-overflow:ellipsis}
+.qr-sessao{background:#fff;padding:1rem;border-radius:16px;border:1px solid var(--borda);text-align:center}
+.qr-sessao svg{width:min(78vw,420px);height:auto}
+.barra-tempo{height:6px;background:#e3e7eb;border-radius:4px;overflow:hidden;margin:.5rem auto;max-width:420px}
+.barra-tempo div{height:100%;background:var(--ac);transition:width 1s linear}
+/* gráficos */
+.graficos{display:grid;gap:1rem;grid-template-columns:repeat(auto-fill,minmax(420px,1fr))}
+@media (max-width:520px){.graficos{grid-template-columns:1fr}}
+.gcard{background:#fff;border:1px solid var(--borda);border-radius:var(--r);padding:.85rem .9rem}
+.gcard h3{margin:0 0 .15rem;font-size:.98rem}
+.gcard .sub{font-size:.8rem;color:#666;margin-bottom:.4rem}
+.gcard .cv{position:relative;height:260px}
+.gcard .rod{display:flex;justify-content:flex-end;margin-top:.3rem}
+.gcard .rod button{border:0;background:none;color:var(--pri-2);font:inherit;font-size:.82rem;cursor:pointer;text-decoration:underline;min-height:32px}
+/* calendário */
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.cal .cab{font-size:.75rem;text-align:center;color:var(--tx2);font-weight:650}
+.cal .dia{background:#fff;border:1px solid var(--borda);border-radius:8px;min-height:74px;padding:4px;font-size:.74rem;overflow:hidden}
+.cal .dia.fora{background:#f6f7f8;color:#a0a6ac}
+.cal .dia.hoje{border:2px solid var(--pri)}
+.cal .ev{display:block;border-radius:5px;padding:1px 4px;margin-top:2px;background:var(--pri-claro);color:#0a3a50;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-decoration:none}
+.cal .ev.feriado{background:var(--er-bg);color:var(--er)}
+.cal .ev.real{background:var(--ok-bg);color:var(--ok)}
+.cal .ev.canc{background:#eee;color:#777;text-decoration:line-through}
+/* login */
+.login{max-width:420px;margin:7vh auto;padding:0 1rem}
+.login .logo{text-align:center;color:var(--pri);margin-bottom:1rem}
+.login .logo b{display:block;font-size:2rem;letter-spacing:1px}
+/* impressão */
+#impressao{display:none}
+@media print{
+  body>*:not(#impressao){display:none!important}
+  #impressao{display:block!important}
+}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="impressao"></div>
+<div id="toasts" aria-live="polite"></div>
+<script>
+'use strict';
+/* =====================================================================
+   Infraestrutura: estado, API, utilidades
+   ===================================================================== */
+var GAS = typeof google !== 'undefined' && google.script && google.script.run;
+var LS = (function () {
+  try { var s = window.localStorage; s.setItem('_sigvem', '1'); s.removeItem('_sigvem'); return s; }
+  catch (e) { var m = {}; return { getItem: function (k) { return k in m ? m[k] : null; }, setItem: function (k, v) { m[k] = String(v); }, removeItem: function (k) { delete m[k]; } }; }
+})();
+var S = { token: LS.getItem('sigvem_token') || '', user: null, meta: null, rota: [], q: {}, timers: [], charts: [] };
+var API_URL = window.SIGVEM_API_URL || LS.getItem('sigvem_api') || '';
+
+function erroObj(msg, code) { var e = new Error(msg); e.code = code; return e; }
+
+var pendentes = 0;
+function carregando(d) {
+  pendentes = Math.max(0, pendentes + (d ? 1 : -1));
+  var b = document.getElementById('carregando');
+  if (pendentes && !b) { b = document.createElement('div'); b.id = 'carregando'; document.body.appendChild(b); }
+  if (!pendentes && b) b.remove();
+}
+
+/** Chamada à API. Resolve com "data" ou rejeita com Error(code). */
+function call(action, payload, opt) {
+  opt = opt || {};
+  var req = { action: action, token: S.token, payload: payload || {} };
+  if (!opt.silencioso) carregando(true);
+  return new Promise(function (resolve, reject) {
+    var fim = function () { if (!opt.silencioso) carregando(false); };
+    var done = function (r) {
+      fim();
+      if (!r) return reject(erroObj('Resposta vazia do servidor.', 'ERRO'));
+      if (r.ok) return resolve(r.data);
+      if (r.code === 'SESSAO') { sair(true); }
+      if (r.code === 'TROCAR_PIN' && S.user) { S.user.trocarPin = true; go('#/pin'); }
+      reject(erroObj(r.error || 'Erro', r.code));
+    };
+    if (GAS) {
+      google.script.run.withSuccessHandler(done).withFailureHandler(function (e) {
+        fim(); reject(erroObj('Falha de comunicação com o servidor. ' + ((e && e.message) || ''), 'REDE'));
+      }).api(req);
+      return;
+    }
+    if (!API_URL) { fim(); return reject(erroObj('Endereço do servidor (API) não configurado.', 'CONFIG')); }
+    var ctl = window.AbortController ? new AbortController() : null;
+    var to = setTimeout(function () { if (ctl) ctl.abort(); }, opt.timeout || 30000);
+    fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(req),
+      redirect: 'follow', credentials: 'omit', signal: ctl ? ctl.signal : undefined })
+      .then(function (r) { return r.json(); })
+      .then(function (r) { clearTimeout(to); done(r); })
+      .catch(function () { clearTimeout(to); fim(); reject(erroObj('Sem conexão com o servidor.', 'REDE')); });
+  });
+}
+
+function esc(v) {
+  return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; });
+}
+function $(s, r) { return (r || document).querySelector(s); }
+function $$(s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); }
+function on(root, sel, ev, fn) { $$(sel, root).forEach(function (el) { el.addEventListener(ev, function (e) { fn(e, el); }); }); }
+function dBr(iso) { var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[3] + '/' + m[2] + '/' + m[1] : (iso || ''); }
+function dhBr(iso) { var s = String(iso || ''); return s.length >= 16 ? dBr(s) + ' ' + s.substring(11, 16) : dBr(s); }
+function hoje() { var d = new Date(); return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()); }
+function p2(n) { return (n < 10 ? '0' : '') + n; }
+function addDias(iso, n) { var p = iso.split('-'); var d = new Date(+p[0], +p[1] - 1, +p[2] + n); return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()); }
+var DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+function diaSem(iso) { var p = String(iso).split('-'); return p.length === 3 ? DIAS[new Date(+p[0], +p[1] - 1, +p[2]).getDay()] : ''; }
+function pct(x) { return x === null || x === undefined ? null : (Math.round(x * 1000) / 10).toLocaleString('pt-BR') + '%'; }
+function num(x) { return x === null || x === undefined || x === '' ? null : Number(x).toLocaleString('pt-BR'); }
+function nd(v, fmt) { var s = v === null || v === undefined ? null : (fmt ? fmt(v) : v); return s === null ? '<span class="mut">dados insuficientes</span>' : esc(s); }
+function uuid() {
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  var a = new Uint8Array(16); (window.crypto || window.msCrypto).getRandomValues(a);
+  return Array.prototype.map.call(a, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+}
+function perfil() { return S.user ? S.user.perfil : ''; }
+function eAdmin() { return perfil() === 'ADMIN'; }
+function cfg(k) { return S.meta && S.meta.config ? S.meta.config[k] : ''; }
+function refs(t) { return (S.meta && S.meta.refs && S.meta.refs[t]) || null; }
+function refLabel(t, id) { var r = refs(t); if (!r || !id) return id || ''; for (var i = 0; i < r.length; i++) if (r[i].id === id) return r[i].label; return id; }
+function turmaNome(id) { var l = refLabel('TURMAS', id); return l ? l.replace(/ \([^)]*\)$/, '') : ''; }
+function lista(n) { return (S.meta && S.meta.listas && S.meta.listas[n]) || []; }
+function opts(arr, sel, vazio) {
+  var h = vazio !== undefined ? '<option value="">' + esc(vazio) + '</option>' : '';
+  return h + arr.map(function (o) {
+    var v = typeof o === 'object' ? o.id : o, l = typeof o === 'object' ? o.label : o;
+    return '<option value="' + esc(v) + '"' + (String(v) === String(sel == null ? '' : sel) ? ' selected' : '') + '>' + esc(l) + '</option>';
+  }).join('');
+}
+function badgeSit(s) {
+  var c = { 'Ativo': 'ok', 'Ativa': 'ok', 'Validado': 'ok', 'Validada': 'ok', 'Realizada': 'ok', 'PRESENTE': 'ok', 'Resolvido': 'ok', 'Ingressou': 'ok', 'ATIVO': 'ok', 'Emitido': 'ok',
+    'Em andamento': 'in', 'Programada': 'in', 'Aguardando validação': 'in', 'Aguardando': 'in', 'Contatado': 'in', 'Convocado': 'in', 'Minuta': 'in',
+    'Pendente': 'av', 'Rascunho': 'av', 'Devolvida para ajuste': 'av', 'Incompleto': 'av', 'FALTA_JUSTIFICADA': 'av', 'Afastamento temporário': 'av', 'Aberto': 'av', 'Lista de espera': 'av', 'Remarcada': 'av', 'Média': 'av',
+    'Inativo': '', 'Desligado': 'er', 'Cancelada': 'er', 'Recusado': 'er', 'FALTA': 'er', 'REVOGADO': 'er', 'Alta': 'er', 'Sem resposta': 'er', 'Desistiu': '' }[s];
+  var t = { 'FALTA_JUSTIFICADA': 'Falta justificada', 'PRESENTE': 'Presente', 'FALTA': 'Falta' }[s] || s;
+  return s ? '<span class="bdg ' + (c || '') + '">' + esc(t) + '</span>' : '';
+}
+function toast(msg, tipo, ms) {
+  var t = document.createElement('div'); t.className = 'toast ' + (tipo || ''); t.textContent = msg;
+  $('#toasts').appendChild(t); setTimeout(function () { t.remove(); }, ms || (tipo === 'er' ? 6000 : 3500));
+}
+function falha(e) { console.warn(e); toast(e && e.message ? e.message : String(e), 'er'); }
+
+/** Janela modal. botoes: [{t, cls, fn(cx) -> false mantém aberta}] */
+function modal(titulo, corpo, botoes, opt) {
+  fecharModal();
+  var m = document.createElement('div'); m.id = 'modal';
+  m.innerHTML = '<div class="cx" role="dialog" aria-modal="true"><h2>' + esc(titulo) + '</h2><div class="corpo">' + corpo + '</div><div class="acoes" style="justify-content:flex-end;margin-top:1rem"></div></div>';
+  var ac = $('.acoes', m);
+  (botoes || [{ t: 'Fechar', cls: 'sec' }]).forEach(function (b) {
+    var bt = document.createElement('button'); bt.className = 'btn ' + (b.cls || ''); bt.textContent = b.t;
+    bt.onclick = function () {
+      var r = b.fn ? b.fn($('.cx', m)) : true;
+      if (r && r.then) { bt.disabled = true; r.then(function (x) { bt.disabled = false; if (x !== false) fecharModal(); }, function (e) { bt.disabled = false; falha(e); }); }
+      else if (r !== false) fecharModal();
+    };
+    ac.appendChild(bt);
+  });
+  if (!(opt && opt.fixo)) m.addEventListener('click', function (e) { if (e.target === m) fecharModal(); });
+  document.body.appendChild(m);
+  var f = $('input,textarea,select', m); if (f && !(opt && opt.semFoco)) setTimeout(function () { f.focus(); }, 50);
+  return $('.cx', m);
+}
+function fecharModal() { var m = document.getElementById('modal'); if (m) m.remove(); }
+function confirmar(titulo, texto, rotulo) {
+  return new Promise(function (ok) {
+    modal(titulo, '<p>' + texto + '</p>', [{ t: 'Cancelar', cls: 'sec', fn: function () { ok(false); } }, { t: rotulo || 'Confirmar', fn: function () { ok(true); } }]);
+  });
+}
+function pedirTexto(titulo, rotulo, obrig, valor) {
+  return new Promise(function (ok) {
+    modal(titulo, '<label class="campo wide"><span>' + esc(rotulo) + '</span><textarea id="mTxt">' + esc(valor || '') + '</textarea></label>', [
+      { t: 'Cancelar', cls: 'sec', fn: function () { ok(null); } },
+      { t: 'Confirmar', fn: function (cx) { var v = $('#mTxt', cx).value.trim(); if (obrig && !v) { toast('Preencha o campo.', 'av'); return false; } ok(v); } }]);
+  });
+}
+
+/* ---------------------------------------------------------- QR (geração local, sem serviço externo) */
+function qrSvg(txt, ecc) {
+  if (!window.qrcode) return '<div class="aviso er">Biblioteca de QR não carregada (verifique a internet).</div>';
+  var q = qrcode(0, ecc || 'M'); q.addData(String(txt)); q.make();
+  var n = q.getModuleCount(), m = 3, s = n + 2 * m, d = '';
+  for (var r = 0; r < n; r++) for (var c = 0; c < n; c++) if (q.isDark(r, c)) d += 'M' + (c + m) + ',' + (r + m) + 'h1v1h-1z';
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + s + ' ' + s + '" shape-rendering="crispEdges" role="img" aria-label="QR Code"><rect width="' + s + '" height="' + s + '" fill="#fff"/><path d="' + d + '" fill="#000"/></svg>';
+}
+
+/* ---------------------------------------------------------- som e vibração (confirmação só após gravação) */
+var Som = {
+  ctx: null,
+  init: function () {
+    try { if (!this.ctx) { var C = window.AudioContext || window.webkitAudioContext; if (C) this.ctx = new C(); } if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume(); } catch (e) { }
+  },
+  tocar: function (tipo) {
+    if (LS.getItem('sigvem_som') === 'nao') return;
+    try {
+      this.init(); var c = this.ctx; if (!c) return;
+      var seq = { ok: [[880, .11], [1320, .17]], info: [[660, .12], [660, .12]], erro: [[240, .22], [180, .3]] }[tipo] || [[600, .1]];
+      var t = c.currentTime + .01;
+      seq.forEach(function (x) {
+        var o = c.createOscillator(), g = c.createGain(); o.type = 'sine'; o.frequency.value = x[0];
+        g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(.4, t + .02); g.gain.exponentialRampToValueAtTime(.0001, t + x[1]);
+        o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + x[1] + .02); t += x[1] + .04;
+      });
+    } catch (e) { }
+  }
+};
+function vibrar(p) { try { if (navigator.vibrate) navigator.vibrate(p); } catch (e) { } }
+document.addEventListener('pointerdown', function () { Som.init(); }, { once: true });
+
+/* ---------------------------------------------------------- leitura de QR: câmera, foto e leitor externo */
+var _det = null, _detTentado = false;
+function detector() {
+  if (_detTentado) return Promise.resolve(_det);
+  _detTentado = true;
+  try {
+    if ('BarcodeDetector' in window) {
+      return BarcodeDetector.getSupportedFormats().then(function (f) {
+        if (f.indexOf('qr_code') >= 0) _det = new BarcodeDetector({ formats: ['qr_code'] });
+        return _det;
+      }).catch(function () { return null; });
+    }
+  } catch (e) { }
+  return Promise.resolve(null);
+}
+var _cv = document.createElement('canvas'), _cx = _cv.getContext('2d', { willReadFrequently: true });
+function jsqrDe(src, max, inv) {
+  if (!window.jsQR) return null;
+  var w0 = src.videoWidth || src.naturalWidth || src.width, h0 = src.videoHeight || src.naturalHeight || src.height;
+  if (!w0 || !h0) return null;
+  var k = Math.min(1, max / Math.max(w0, h0)), w = Math.round(w0 * k), h = Math.round(h0 * k);
+  _cv.width = w; _cv.height = h; _cx.drawImage(src, 0, 0, w, h);
+  var r = jsQR(_cx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: inv || 'dontInvert' });
+  return r ? r.data : null;
+}
+function decodificarQuadro(video) {
+  return detector().then(function (det) {
+    if (det) return det.detect(video).then(function (r) { return r && r.length ? r[0].rawValue : null; }).catch(function () { return null; });
+    return jsqrDe(video, 640, 'dontInvert');
+  });
+}
+function lerFoto(file) {
+  return new Promise(function (ok, er) {
+    var url = URL.createObjectURL(file), img = new Image();
+    img.onload = function () {
+      detector().then(function (det) { return det ? det.detect(img).then(function (r) { return r && r.length ? r[0].rawValue : null; }).catch(function () { return null; }) : null; })
+        .then(function (c) {
+          if (!c) { var tam = [1200, 1800, 800, 2400]; for (var i = 0; i < tam.length && !c; i++) c = jsqrDe(img, tam[i], 'attemptBoth'); }
+          URL.revokeObjectURL(url); ok(c);
+        });
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); er(new Error('Não foi possível abrir a imagem.')); };
+    img.src = url;
+  });
+}
+var Scan = {
+  stream: null, video: null, ativo: false, ocupado: false, pausa: false, onCode: null, ultimo: '', ultimoT: 0, raf: 0, lastT: 0,
+  iniciar: function (video, onCode) {
+    var self = this; self.parar(); self.video = video; self.onCode = onCode;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.reject(new Error('NAO_SUPORTADO'));
+    return navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false })
+      .then(function (st) {
+        self.stream = st; video.srcObject = st; video.setAttribute('playsinline', ''); video.muted = true;
+        return video.play();
+      }).then(function () { self.ativo = true; self.loop(); });
+  },
+  loop: function () {
+    var self = this; if (!self.ativo) return;
+    self.raf = requestAnimationFrame(function () { self.loop(); });
+    var now = performance.now();
+    if (now - self.lastT < 150 || self.ocupado || self.pausa || !self.video || self.video.readyState < 2) return;
+    self.lastT = now; self.ocupado = true;
+    decodificarQuadro(self.video).then(function (c) { self.ocupado = false; if (c) self.entregar(c); }, function () { self.ocupado = false; });
+  },
+  entregar: function (code) {
+    var self = this, t = Date.now();
+    code = String(code).trim();
+    if (!code || (code === self.ultimo && t - self.ultimoT < 4000)) return;
+    self.ultimo = code; self.ultimoT = t; self.pausa = true;
+    Promise.resolve(self.onCode && self.onCode(code)).catch(function () { }).then(function () { setTimeout(function () { self.pausa = false; }, 900); });
+  },
+  parar: function () {
+    this.ativo = false; cancelAnimationFrame(this.raf);
+    if (this.stream) this.stream.getTracks().forEach(function (t) { t.stop(); });
+    this.stream = null; if (this.video) this.video.srcObject = null;
+  }
+};
+
+/** HTML do leitor (câmera + foto + leitor externo/teclado). */
+function scannerHtml(rotulo) {
+  return '<div class="scan-area" id="scArea"><video id="scVideo" muted playsinline></video><div class="mira oculto" id="scMira"></div>' +
+    '<div class="msg" id="scMsg">Câmera desligada.<br>Toque em “Ligar câmera”.</div></div>' +
+    '<div class="acoes"><button class="btn" id="scCam">📷 Ligar câmera</button>' +
+    '<label class="btn sec" for="scFoto">🖼 Foto do QR</label><input type="file" id="scFoto" accept="image/*" capture="environment" class="oculto">' +
+    '<button class="btn sec" id="scTec" title="Leitor externo (USB/Bluetooth) ou digitação do código">⌨ Leitor externo</button></div>' +
+    '<div id="scTecBox" class="oculto"><label class="campo"><span>' + esc(rotulo || 'Código lido (o leitor externo digita e envia Enter)') + '</span>' +
+    '<input id="scTecIn" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Aproxime o QR do leitor ou cole o código"></label></div>';
+}
+function scannerBind(root, onCode) {
+  var cam = $('#scCam', root), msg = $('#scMsg', root), mira = $('#scMira', root), video = $('#scVideo', root);
+  function ligar() {
+    msg.innerHTML = 'Abrindo a câmera…'; msg.classList.remove('oculto');
+    Scan.iniciar(video, onCode).then(function () {
+      msg.classList.add('oculto'); mira.classList.remove('oculto'); cam.textContent = '⏹ Desligar câmera'; LS.setItem('sigvem_cam', 'sim');
+    }).catch(function (e) {
+      Scan.parar(); mira.classList.add('oculto'); cam.textContent = '📷 Ligar câmera'; LS.setItem('sigvem_cam', 'nao');
+      var hosp = cfg('url_app_hospedado');
+      msg.innerHTML = (e && e.name === 'NotAllowedError' ? 'Permissão da câmera negada. Libere a câmera nas configurações do navegador.' :
+        'A câmera ao vivo não está disponível nesta página.') +
+        '<br><br>Use <b>“Foto do QR”</b>' + (hosp && GAS ? ' ou abra a <a style="color:#ffd9b0" target="_blank" rel="noopener" href="' + esc(hosp) + '">versão com câmera</a>' : '') + '.';
+    });
+  }
+  cam.onclick = function () { Som.init(); if (Scan.ativo) { Scan.parar(); mira.classList.add('oculto'); msg.classList.remove('oculto'); msg.innerHTML = 'Câmera desligada.'; cam.textContent = '📷 Ligar câmera'; LS.setItem('sigvem_cam', 'nao'); } else ligar(); };
+  $('#scFoto', root).onchange = function (e) {
+    var f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    lerFoto(f).then(function (c) {
+      if (c) { Scan.ultimo = ''; onCode(String(c).trim(), 'QR_FOTO'); }
+      else { Som.tocar('erro'); toast('Nenhum QR Code encontrado na foto. Aproxime e tente de novo, com boa luz.', 'av'); }
+    }, falha);
+  };
+  var box = $('#scTecBox', root), inp = $('#scTecIn', root);
+  $('#scTec', root).onclick = function () { box.classList.toggle('oculto'); if (!box.classList.contains('oculto')) inp.focus(); };
+  inp.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); var v = inp.value.trim(); inp.value = ''; if (v) onCode(v, 'LEITOR_EXTERNO'); }
+  });
+  if (LS.getItem('sigvem_cam') === 'sim' && !GAS) ligar();
+}
+
+/* =====================================================================
+   Estrutura da página, navegação e autenticação
+   ===================================================================== */
+var NAV = [
+  { g: 'Operação' },
+  { id: 'inicio', t: 'Início', ic: '🏠', r: 'AMC' },
+  { id: 'chamada', t: 'Chamada (QR)', ic: '📷', r: 'AM' },
+  { id: 'ponto', t: 'Ponto e horas', ic: '⏱', r: 'AM' },
+  { id: 'sessoes', t: 'Sessões e calendário', ic: '📅', r: 'AMC' },
+  { g: 'Cadastros' },
+  { id: 'pacientes', t: 'Pacientes', ic: '👥', r: 'AM' },
+  { id: 'monitores', t: 'Monitores', ic: '🎓', r: 'A' },
+  { id: 'turmas', t: 'Turmas e semestres', ic: '🏷', r: 'AMC' },
+  { id: 'cartoes', t: 'Carteirinhas e crachás', ic: '🪪', r: 'A' },
+  { id: 'espera', t: 'Lista de espera', ic: '⏳', r: 'A' },
+  { g: 'Clínico e pedagógico' },
+  { id: 'evolucoes', t: 'Evoluções', ic: '📝', r: 'AM' },
+  { id: 't/AVALIACOES', t: 'Avaliações', ic: '📏', r: 'AM' },
+  { id: 't/CONDICOES_SAUDE', t: 'Condições de saúde', ic: '❤', r: 'AM' },
+  { id: 't/ENCAMINHAMENTOS', t: 'Encaminhamentos', ic: '↗', r: 'AM' },
+  { id: 't/PLANEJAMENTO', t: 'Planejamento', ic: '🗂', r: 'AM' },
+  { id: 't/AGENDA', t: 'Agenda e eventos', ic: '📌', r: 'AMC' },
+  { id: 't/MATERIAIS', t: 'Materiais', ic: '📦', r: 'A' },
+  { g: 'Gestão' },
+  { id: 'dashboard', t: 'Dashboard', ic: '📊', r: 'AC' },
+  { id: 'relatorios', t: 'Relatórios e documentos', ic: '📄', r: 'AC' },
+  { id: 'alertas', t: 'Alertas', ic: '🔔', r: 'A' },
+  { id: 'config', t: 'Configurações', ic: '⚙', r: 'A' }
+];
+function navVisivel(n) {
+  if (!n.id) return true;
+  var letra = { ADMIN: 'A', MONITOR: 'M', COORDENACAO: 'C' }[perfil()];
+  if (n.r.indexOf(letra) < 0) return false;
+  if (n.id.indexOf('t/') === 0) return !!(S.meta && S.meta.tabelas[n.id.substring(2)]);
+  return true;
+}
+function montarEstrutura() {
+  var u = S.user, itens = NAV.filter(navVisivel);
+  var lat = '', g = null;
+  itens.forEach(function (n, i) {
+    if (!n.id) { g = n.g; return; }
+    if (g) { lat += '<div class="grp">' + esc(g) + '</div>'; g = null; }
+    lat += '<a href="#/' + n.id + '" data-nav="' + n.id + '"><span>' + n.ic + '</span> ' + esc(n.t) + (n.id === 'alertas' ? ' <span class="bdg er oculto" id="bdgAlertas"></span>' : '') + '</a>';
+  });
+  lat += '<div class="grp">Conta</div><a href="#/pin">🔑 Alterar PIN</a><a href="#" id="lnkSair">↩ Sair</a>';
+  var inf;
+  if (perfil() === 'COORDENACAO') inf = [['inicio', '🏠', 'Início'], ['dashboard', '📊', 'Dashboard'], ['relatorios', '📄', 'Relatórios'], ['menu', '☰', 'Menu']];
+  else inf = [['inicio', '🏠', 'Início'], ['chamada', '📷', 'Chamada', 'scan'], ['ponto', '⏱', 'Ponto'], ['menu', '☰', 'Menu']];
+  $('#app').innerHTML =
+    '<header id="topo"><button id="btMenu" aria-label="Menu">☰</button><div class="marca">' + esc(cfg('sigla') || 'VEM') + ' <small>SIG-VEM</small></div><div class="esp"></div>' +
+    '<div class="usr"><b>' + esc(u.nome) + '</b><br>' + esc({ ADMIN: 'Professor(a) / Administração', MONITOR: 'Monitor(a)', COORDENACAO: 'Coordenação' }[u.perfil] || u.perfil) + '</div>' +
+    '<button id="btSairTopo">Sair</button></header>' +
+    '<div id="estrutura"><nav id="lateral" aria-label="Menu principal">' + lat + '</nav><main id="main" tabindex="-1"></main></div>' +
+    '<nav id="inferior">' + inf.map(function (x) { return '<a href="' + (x[0] === 'menu' ? '#' : '#/' + x[0]) + '" data-inf="' + x[0] + '" class="' + (x[3] || '') + '"><span class="ic">' + x[1] + '</span>' + x[2] + '</a>'; }).join('') + '</nav>';
+  $('#btMenu').onclick = abrirMenu;
+  $('[data-inf="menu"]').onclick = function (e) { e.preventDefault(); abrirMenu(); };
+  $('#lnkSair').onclick = function (e) { e.preventDefault(); sair(); };
+  $('#btSairTopo').onclick = function () { sair(); };
+  on($('#lateral'), 'a', 'click', fecharMenu);
+}
+function abrirMenu() { $('#lateral').classList.add('aberto'); var v = document.createElement('div'); v.id = 'veu'; v.onclick = fecharMenu; document.body.appendChild(v); }
+function fecharMenu() { var l = $('#lateral'); if (l) l.classList.remove('aberto'); var v = $('#veu'); if (v) v.remove(); }
+
+function sair(expirada) {
+  var tk = S.token;
+  S.token = ''; S.user = null; S.meta = null; LS.removeItem('sigvem_token');
+  limparPagina();
+  if (tk && !expirada) call('logout', {}, { silencioso: true }).catch(function () { });
+  if (expirada) toast('Sua sessão expirou. Entre novamente.', 'av');
+  telaLogin();
+}
+
+function telaLogin() {
+  limparPagina();
+  $('#app').innerHTML = '<div class="login"><div class="logo"><b>SIG-VEM</b>Projeto de Extensão Vida em Movimento</div>' +
+    '<div class="card"><h2 style="margin-top:0">Entrar</h2>' +
+    '<label class="campo"><span>Login</span><input id="lgLogin" autocomplete="username" autocapitalize="off" spellcheck="false"></label>' +
+    '<label class="campo" style="margin-top:.7rem"><span>PIN</span><input id="lgPin" type="password" inputmode="numeric" autocomplete="current-password"></label>' +
+    (GAS ? '' : '<details style="margin-top:.8rem"' + (API_URL ? '' : ' open') + '><summary class="peq mut">Endereço do servidor</summary><label class="campo" style="margin-top:.5rem"><span>URL da implantação (/exec)</span><input id="lgApi" value="' + esc(API_URL) + '" placeholder="https://script.google.com/macros/s/.../exec"></label></details>') +
+    '<div class="acoes" style="margin-top:1rem"><button class="btn gde" style="width:100%" id="lgEntrar">Entrar</button></div>' +
+    '<p class="peq mut">Acesso restrito à equipe do projeto. Pacientes não precisam de conta: a presença é registrada pela leitura da carteirinha.</p></div>' +
+    '<p class="centro peq"><a href="#/verificar">Verificar autenticidade de documento</a></p></div>';
+  var entrar = function () {
+    if (!GAS) { var a = $('#lgApi').value.trim(); if (a) { API_URL = a; LS.setItem('sigvem_api', a); } }
+    var l = $('#lgLogin').value.trim(), p = $('#lgPin').value;
+    if (!l || !p) return toast('Informe login e PIN.', 'av');
+    $('#lgEntrar').disabled = true;
+    call('login', { login: l, pin: p }).then(function (r) {
+      S.token = r.token; LS.setItem('sigvem_token', r.token); S.user = r.usuario;
+      return iniciarApp();
+    }).catch(function (e) { $('#lgEntrar').disabled = false; falha(e); });
+  };
+  $('#lgEntrar').onclick = entrar;
+  $('#lgPin').addEventListener('keydown', function (e) { if (e.key === 'Enter') entrar(); });
+  setTimeout(function () { $('#lgLogin').focus(); }, 50);
+}
+
+function telaPin(obrigatorio) {
+  var html = '<h1>Alterar PIN</h1>' + (obrigatorio ? '<div class="aviso av">Por segurança, defina um PIN pessoal antes de continuar.</div>' : '') +
+    '<div class="card" style="max-width:480px"><label class="campo"><span>PIN atual' + (obrigatorio ? ' (temporário)' : '') + '</span><input id="pA" type="password" inputmode="numeric"></label>' +
+    '<label class="campo" style="margin-top:.6rem"><span>Novo PIN (6 a 12 dígitos, sem sequências óbvias)</span><input id="pN" type="password" inputmode="numeric"></label>' +
+    '<label class="campo" style="margin-top:.6rem"><span>Repita o novo PIN</span><input id="pR" type="password" inputmode="numeric"></label>' +
+    '<div class="acoes"><button class="btn" id="pSalvar">Salvar novo PIN</button></div></div>';
+  view(html);
+  $('#pSalvar').onclick = function () {
+    if ($('#pN').value !== $('#pR').value) return toast('Os PINs não conferem.', 'av');
+    call('alterarPin', { atual: $('#pA').value, novo: $('#pN').value }).then(function () {
+      S.user.trocarPin = false; toast('PIN alterado.', 'ok'); go('#/inicio');
+    }).catch(falha);
+  };
+}
+
+function iniciarApp() {
+  return call('meta').then(function (m) {
+    S.meta = m; S.user = m.usuario;
+    montarEstrutura();
+    if (S.user.trocarPin) { location.hash = '#/pin'; }
+    else if (!location.hash || location.hash === '#/' || location.hash === '#/verificar') location.hash = '#/inicio';
+    rotear();
+    if (!S.user.trocarPin) { Fila.iniciar(); if (eAdmin()) atualizarBadgeAlertas(); }
+  });
+}
+function atualizarBadgeAlertas() {
+  call('listar', { tabela: 'NOTIFICACOES', filtros: { situacao: 'Aberto' }, limite: 1 }, { silencioso: true }).then(function (r) {
+    var b = $('#bdgAlertas'); if (!b) return; b.textContent = r.total; b.classList.toggle('oculto', !r.total);
+  }).catch(function () { });
+}
+
+/* ---------------------------------------------------------- roteamento */
+function go(h) { if (location.hash === h) rotear(); else location.hash = h; }
+function view(html) { var m = $('#main'); if (m) { m.innerHTML = html; } return m; }
+function limparPagina() {
+  Scan.parar();
+  S.timers.forEach(function (t) { clearInterval(t); clearTimeout(t); }); S.timers = [];
+  S.charts.forEach(function (c) { try { c.destroy(); } catch (e) { } }); S.charts = [];
+  fecharModal();
+}
+function intervalo(fn, ms) { var t = setInterval(fn, ms); S.timers.push(t); return t; }
+
+var PAGINAS = {};
+function rotear() {
+  var h = location.hash.replace(/^#\/?/, ''), qi = h.indexOf('?'), q = {};
+  if (qi >= 0) { h.substring(qi + 1).split('&').forEach(function (kv) { var p = kv.split('='); if (p[0]) q[decodeURIComponent(p[0])] = decodeURIComponent(p[1] || ''); }); h = h.substring(0, qi); }
+  var partes = h.split('/').filter(Boolean).map(decodeURIComponent);
+  limparPagina();
+  if (partes[0] === 'verificar') return paginaVerificar(partes[1]);
+  if (!S.user || !S.meta) { if (S.token) return iniciarApp().catch(function () { sair(true); }); return telaLogin(); }
+  if (!$('#main')) montarEstrutura();
+  if (S.user.trocarPin && partes[0] !== 'pin') { location.hash = '#/pin'; return; }
+  S.rota = partes; S.q = q;
+  var pg = partes[0] || 'inicio';
+  $$('#lateral a').forEach(function (a) { a.classList.toggle('ativo', a.getAttribute('data-nav') === (pg === 't' ? 't/' + partes[1] : pg)); });
+  $$('#inferior a').forEach(function (a) { a.classList.toggle('ativo', a.getAttribute('data-inf') === pg); });
+  var fn = PAGINAS[pg];
+  window.scrollTo(0, 0);
+  if (!fn) return view('<div class="vazio">Página não encontrada.</div>');
+  try { var r = fn(partes.slice(1), q); if (r && r.catch) r.catch(function (e) { view('<div class="aviso er">' + esc(e.message) + '</div>'); }); }
+  catch (e) { view('<div class="aviso er">' + esc(e.message) + '</div>'); console.error(e); }
+}
+window.addEventListener('hashchange', rotear);
+
+/* =====================================================================
+   Formulários e tabelas genéricos (montados a partir dos metadados)
+   ===================================================================== */
+function fmtCampo(f, v) {
+  if (v === null || v === undefined || v === '') return '';
+  if (f.type === 'date') return dBr(v);
+  if (f.type === 'datetime') return dhBr(v);
+  if (f.type === 'ref') return refLabel(f.ref, v);
+  return String(v);
+}
+function campoHtml(f, v, o) {
+  o = o || {};
+  v = v == null ? '' : v;
+  var id = 'f_' + f.k, inp, ro = f.ro || o.ro || f.type === 'id';
+  if (ro) inp = '<div class="ro" id="' + id + '">' + (esc(fmtCampo(f, v)) || '<span class="mut">—</span>') + '</div>';
+  else if (f.type === 'longtext') inp = '<textarea id="' + id + '" name="' + f.k + '" rows="3">' + esc(v) + '</textarea>';
+  else if (f.type === 'select') inp = '<select id="' + id + '" name="' + f.k + '">' + opts(lista(f.list), v, '—') + '</select>';
+  else if (f.type === 'bool') inp = '<select id="' + id + '" name="' + f.k + '">' + opts(['SIM', 'NÃO'], v, '—') + '</select>';
+  else if (f.type === 'ref' && refs(f.ref)) {
+    var lst = refs(f.ref).slice().sort(function (a, b) { return String(a.label).localeCompare(String(b.label), 'pt-BR'); });
+    inp = '<select id="' + id + '" name="' + f.k + '">' + opts(lst, v, '—') + '</select>';
+  }
+  else if (f.type === 'date') inp = '<input type="date" id="' + id + '" name="' + f.k + '" value="' + esc(v) + '">';
+  else if (f.type === 'time') inp = '<input type="time" id="' + id + '" name="' + f.k + '" value="' + esc(v) + '">';
+  else if (f.type === 'number') inp = '<input inputmode="decimal" id="' + id + '" name="' + f.k + '" value="' + esc(v) + '">';
+  else inp = '<input id="' + id + '" name="' + f.k + '" value="' + esc(v) + '" autocomplete="off">';
+  var req = f.req && !ro ? ' <span class="req">*</span>' : '';
+  return '<label class="campo' + (f.type === 'longtext' || o.wide ? ' wide' : '') + '"><span>' + esc(f.label) + req + '</span>' + inp + '</label>';
+}
+function formHtml(fields, rec, o) {
+  o = o || {};
+  return '<div class="form">' + fields.filter(function (f) { return !(o.ocultar || []).includes(f.k) && !(o.novo && f.ro && f.type !== 'id'); })
+    .filter(function (f) { return !(o.novo && f.type === 'id' && !o.idEditavel); })
+    .map(function (f) {
+      var ff = f;
+      if (o.idEditavel && f.type === 'id') ff = Object.assign({}, f, { ro: false, type: 'text' });
+      return campoHtml(ff, rec ? rec[f.k] : '', { ro: o.ro || (o.fixos || []).includes(f.k) });
+    }).join('') + '</div>';
+}
+function lerForm(root, fields) {
+  var o = {};
+  fields.forEach(function (f) { var el = root.querySelector('[name="' + f.k + '"]'); if (el) o[f.k] = el.value; });
+  return o;
+}
+function tabela(rows, cols, o) {
+  o = o || {};
+  if (!rows || !rows.length) return '<div class="vazio">' + (o.vazio || 'Nenhum registro encontrado.') + '</div>';
+  return '<div class="tbl-wrap"><table class="tbl"><thead><tr>' + (o.check ? '<th><input type="checkbox" data-all aria-label="Selecionar todos"></th>' : '') +
+    cols.map(function (c) { return '<th class="' + (c.num ? 'num' : '') + '">' + esc(c.t) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+    rows.map(function (r, i) {
+      return '<tr data-i="' + i + '"' + (o.click ? ' class="clic"' : '') + '>' + (o.check ? '<td><input type="checkbox" data-ck="' + i + '"></td>' : '') +
+        cols.map(function (c) { return '<td class="' + (c.num ? 'num' : '') + '">' + (c.f ? c.f(r) : esc(r[c.k] == null ? '' : r[c.k])) + '</td>'; }).join('') + '</tr>';
+    }).join('') + '</tbody></table></div>';
+}
+function bindTabela(root, rows, o) {
+  if (o.click) on(root, 'tr.clic', 'click', function (e, tr) { if (e.target.closest('input,button,a,select')) return; o.click(rows[+tr.getAttribute('data-i')]); });
+  var all = $('[data-all]', root); if (all) all.onchange = function () { $$('[data-ck]', root).forEach(function (c) { c.checked = all.checked; }); };
+}
+function selecionados(root, rows) { return $$('[data-ck]:checked', root).map(function (c) { return rows[+c.getAttribute('data-ck')]; }); }
+function abas(lista, ativa) { return '<div class="abas" role="tablist">' + lista.map(function (a) { return '<button data-aba="' + a[0] + '" class="' + (a[0] === ativa ? 'ativo' : '') + '">' + esc(a[1]) + '</button>'; }).join('') + '</div>'; }
+function bindAbas(root, fn) { on(root, '[data-aba]', 'click', function (e, b) { $$('[data-aba]', root).forEach(function (x) { x.classList.toggle('ativo', x === b); }); fn(b.getAttribute('data-aba')); }); }
+
+/* =====================================================================
+   INÍCIO
+   ===================================================================== */
+PAGINAS.inicio = function () {
+  view('<h1>Início</h1><div class="vazio">Carregando…</div>');
+  return call('inicio').then(function (r) {
+    var p = perfil(), h = '<h1>Olá, ' + esc(String(r.usuario.nome).split(' ')[0]) + '</h1>';
+    if (p !== 'COORDENACAO') {
+      h += '<div class="acoes" style="margin-bottom:1rem"><a class="btn ac gde" href="#/chamada">📷 Registrar presença (QR)</a>' +
+        '<a class="btn sec gde" href="#/ponto">⏱ ' + (p === 'MONITOR' ? 'Meu check-in / check-out' : 'Ponto dos monitores') + '</a></div>';
+    }
+    var k = r.kpis;
+    h += '<div class="tiles">' + tile(k.ativos, 'Pacientes ativos') + tile(k.cadastrados, 'Pacientes cadastrados') + tile(k.monitoresAtivos, 'Monitores ativos') + tile(k.sessoesRealizadas, 'Sessões realizadas (SIG-VEM)') + '</div>';
+    if (r.sessoesAtuais.length) h += '<div class="card"><h2>Sessões em andamento</h2>' + r.sessoesAtuais.map(function (s) {
+      return '<div class="acoes" style="justify-content:space-between"><div><b>' + esc(s.turma) + '</b> — ' + dBr(s.data) + ' ' + esc(s.hora_inicio || '') + (s.data < r.hoje ? ' <span class="bdg er">sem encerramento</span>' : '') + '</div>' +
+        (p !== 'COORDENACAO' ? '<a class="btn peq" href="#/chamada/' + esc(s.id_sessao) + '">Abrir chamada</a>' : '') + '</div>';
+    }).join('') + '</div>';
+    if (r.meuPonto) {
+      var mp = r.meuPonto;
+      h += '<div class="card"><h2>Minha carga horária — ' + esc(cfg('semestre_atual')) + '</h2><div class="tiles">' + tile(mp.validadas_h, 'Horas validadas') + tile(mp.pendentes_h, 'Aguardando validação') +
+        tile(mp.prevista_h, 'Carga prevista') + tile(mp.frequencia === null ? null : pct(mp.frequencia), 'Frequência nas sessões') + '</div>' +
+        (r.minhasEvolucoesRascunho ? '<div class="aviso av">Você tem ' + r.minhasEvolucoesRascunho + ' evolução(ões) em rascunho ou devolvida(s) para ajuste. <a href="#/evolucoes?minhas=1">Ver</a></div>' : '') + '</div>';
+    }
+    if (r.pendencias) {
+      var pd = r.pendencias;
+      h += '<div class="card"><h2>Pendências</h2><div class="acoes">' +
+        '<a class="btn sec" href="#/ponto?aba=validacao">Carga horária a validar <span class="bdg ' + (pd.pontoValidar ? 'av' : '') + '">' + pd.pontoValidar + '</span></a>' +
+        '<a class="btn sec" href="#/evolucoes?status=Aguardando%20valida%C3%A7%C3%A3o">Evoluções a validar <span class="bdg ' + (pd.evolucoesValidar ? 'av' : '') + '">' + pd.evolucoesValidar + '</span></a>' +
+        '<a class="btn sec" href="#/config?aba=revisao">Revisão cadastral <span class="bdg ' + (pd.revisaoCadastral ? 'av' : '') + '">' + pd.revisaoCadastral + '</span></a>' +
+        '<a class="btn sec" href="#/espera">Lista de espera <span class="bdg">' + pd.listaEspera + '</span></a></div></div>';
+    }
+    if (r.alertas) {
+      h += '<div class="card"><h2>Alertas abertos (' + r.totalAlertas + ')</h2>' + (r.alertas.length ? '<ul class="lista-p">' + r.alertas.map(function (a) {
+        return '<li><span class="n"><b>' + esc(a.tipo) + '</b><span class="peq">' + esc(a.mensagem) + '</span></span>' + badgeSit(a.prioridade) + '</li>';
+      }).join('') + '</ul><div class="acoes"><a class="btn sec peq" href="#/alertas">Ver todos os alertas</a></div>' : '<div class="vazio">Nenhum alerta aberto.</div>') + '</div>';
+    }
+    h += '<div class="grade"><div class="card"><h2>Próximas sessões</h2>' + (r.proximas.length ? '<ul class="lista-p">' + r.proximas.map(function (s) {
+      return '<li><span class="n"><b>' + esc(s.turma) + '</b><span class="peq mut">' + diaSem(s.data) + ', ' + dBr(s.data) + ' ' + esc(s.hora_inicio || '') + ' · ' + esc(s.tipo_atividade || '') + '</span></span></li>';
+    }).join('') + '</ul>' : '<div class="vazio">Nenhuma sessão programada. ' + (eAdmin() ? '<a href="#/turmas">Gerar calendário da turma</a>' : '') + '</div>') + '</div>' +
+      '<div class="card"><h2>Agenda (30 dias)</h2>' + (r.eventos.length ? '<ul class="lista-p">' + r.eventos.map(function (e) {
+        return '<li><span class="n"><b>' + esc(e.titulo) + '</b><span class="peq mut">' + dBr(e.data) + ' · ' + esc(e.tipo || '') + '</span></span></li>';
+      }).join('') + '</ul>' : '<div class="vazio">Sem eventos cadastrados.</div>') + '</div></div>';
+    view(h);
+  });
+};
+function tile(v, l) { return '<div class="tile"><div class="v' + (v === null || v === undefined ? ' nd' : '') + '">' + (v === null || v === undefined ? 'dados insuficientes' : esc(typeof v === 'number' ? v.toLocaleString('pt-BR') : v)) + '</div><div class="l">' + esc(l) + '</div></div>'; }
+
+/* =====================================================================
+   CHAMADA — leitura de QR, busca por nome, fila offline, encerramento
+   ===================================================================== */
+var Fila = {
+  chave: function () { return 'sigvem_fila_' + (S.user ? S.user.login : ''); },
+  itens: function () { try { return JSON.parse(LS.getItem(this.chave()) || '[]'); } catch (e) { return []; } },
+  salvar: function (l) { LS.setItem(this.chave(), JSON.stringify(l)); this.indicador(); },
+  add: function (it) { var l = this.itens(); if (!l.some(function (x) { return x.id_cliente === it.id_cliente; })) l.push(it); this.salvar(l); },
+  enviando: false,
+  iniciar: function () {
+    var self = this;
+    if (!self._ok) { self._ok = true; window.addEventListener('online', function () { self.enviar(); }); setInterval(function () { if (self.itens().length) self.enviar(); }, 30000); }
+    if (self.itens().length) self.enviar();
+  },
+  indicador: function () {
+    var n = this.itens().length, el = $('#filaInfo');
+    if (el) { el.classList.toggle('oculto', !n); el.innerHTML = '<b>' + n + ' registro(s) aguardando envio</b> (sem internet). Eles NÃO estão confirmados até o envio. <button class="btn peq sec" id="filaEnviar">Enviar agora</button>'; var b = $('#filaEnviar'); if (b) b.onclick = function () { Fila.enviar(true); }; }
+  },
+  enviar: function (manual) {
+    var self = this, l = self.itens();
+    if (!l.length || self.enviando || !S.token) return Promise.resolve();
+    self.enviando = true;
+    return call('presencaLote', { itens: l.slice(0, 50) }, { silencioso: !manual, timeout: 60000 }).then(function (res) {
+      var resolvidos = {}, confirmar = [];
+      res.forEach(function (r) {
+        if (r.status === 'TENTAR_NOVAMENTE') return;
+        resolvidos[r.id_cliente] = 1;
+        if (r.status === 'CONFIRMAR_EXCEPCIONAL') confirmar.push(r);
+        Chamada.registrarHistorico(r, 'fila');
+      });
+      self.salvar(self.itens().filter(function (x) { return !resolvidos[x.id_cliente]; }));
+      var ok = res.filter(function (r) { return r.status === 'REGISTRADO'; }).length;
+      if (ok) { toast(ok + ' presença(s) da fila confirmada(s) no servidor.', 'ok'); Som.tocar('ok'); }
+      if (confirmar.length) toast(confirmar.length + ' registro(s) da fila precisam de confirmação de participação excepcional (veja “Últimas leituras”).', 'av', 8000);
+      if (Chamada.id) Chamada.atualizar();
+    }).catch(function (e) { if (manual) falha(e); }).then(function () { self.enviando = false; self.indicador(); });
+  }
+};
+
+var Chamada = {
+  id: null, painel: null, historico: [], aba: 'aguardando',
+  registrarHistorico: function (r, origem) {
+    this.historico.unshift({ r: r, hora: new Date().toTimeString().substring(0, 5), origem: origem });
+    this.historico = this.historico.slice(0, 30);
+    var el = $('#chHist'); if (el) el.innerHTML = this.histHtml();
+  },
+  histHtml: function () {
+    if (!this.historico.length) return '<div class="vazio">Nenhuma leitura neste aparelho.</div>';
+    return '<ul class="lista-p">' + this.historico.map(function (h) {
+      var r = h.r, nome = r.paciente ? (r.paciente.nome_social || r.paciente.nome) : '';
+      var b = { REGISTRADO: 'ok', JA_REGISTRADO: 'in', CONFIRMAR_EXCEPCIONAL: 'av', PENDENTE: '' }[r.status] || 'er';
+      return '<li><span class="n"><b>' + esc(nome || r.mensagem) + '</b><span class="peq mut">' + h.hora + (h.origem === 'fila' ? ' · enviado pela fila' : '') + (nome ? ' · ' + esc(r.mensagem) : '') + '</span></span><span class="bdg ' + b + '">' + esc({ REGISTRADO: 'Registrado', JA_REGISTRADO: 'Já registrado', CONFIRMAR_EXCEPCIONAL: 'Confirmar', PENDENTE: 'Na fila' }[r.status] || r.status) + '</span></li>';
+    }).join('') + '</ul>';
+  },
+  atualizar: function () {
+    var self = this; if (!self.id) return Promise.resolve();
+    return call('sessaoPainel', { id_sessao: self.id }, { silencioso: true }).then(function (p) { self.painel = p; self.desenharListas(); }).catch(function () { });
+  },
+  mostrar: function (cls, sinal, nome, msg) {
+    var el = $('#chRes'); if (!el) return;
+    el.className = 'resultado ' + cls; el.classList.remove('oculto');
+    el.innerHTML = '<div class="sinal">' + sinal + '</div><div><div class="nome">' + esc(nome || '') + '</div><div>' + esc(msg || '') + '</div></div>';
+  },
+  /** Processa um código lido / paciente escolhido. Só confirma (som/verde) depois da resposta do servidor. */
+  processar: function (item) {
+    var self = this;
+    item.id_cliente = item.id_cliente || uuid(); item.id_sessao = self.id;
+    if (!navigator.onLine) return Promise.resolve(self.enfileirar(item));
+    self.mostrar('pend', '…', 'Enviando…', 'Aguarde a confirmação do servidor.');
+    return call('presencaRegistrar', item, { silencioso: true, timeout: 20000 }).then(function (r) { self.resposta(r, item); })
+      .catch(function (e) { if (e.code === 'REDE') self.enfileirar(item); else { Som.tocar('erro'); vibrar([80, 60, 80]); self.mostrar('er', '✕', 'Não registrado', e.message); } });
+  },
+  enfileirar: function (item) {
+    Fila.add(item);
+    this.mostrar('pend', '⏳', 'Sem conexão — guardado na fila', 'Registro AINDA NÃO confirmado. Será enviado automaticamente quando a internet voltar.');
+    this.registrarHistorico({ status: 'PENDENTE', mensagem: 'Aguardando envio' + (item.codigo ? '' : ' (' + item.id_paciente + ')') }, 'local');
+    vibrar(200);
+  },
+  resposta: function (r, item) {
+    var self = this, nome = r.paciente ? (r.paciente.nome_social || r.paciente.nome) : '';
+    self.registrarHistorico(r, 'direto');
+    if (r.status === 'REGISTRADO') { Som.tocar('ok'); vibrar(90); self.mostrar('ok', '✓', nome, (r.excepcional ? 'Participação excepcional registrada' : 'Presença registrada') + ' às ' + r.hora + '.'); self.atualizar(); }
+    else if (r.status === 'JA_REGISTRADO') { Som.tocar('info'); vibrar([40, 40, 40]); self.mostrar('in', 'i', nome, r.mensagem); }
+    else if (r.status === 'CONFIRMAR_EXCEPCIONAL') { Som.tocar('info'); self.mostrar('av', '!', nome, r.mensagem); self.excepcional(r, item); }
+    else if (r.status === 'PONTO') { Som.tocar(r.ponto && /ENTRADA|SAIDA/.test(r.ponto.acao) ? 'ok' : 'info'); self.mostrar(r.ponto && /ENTRADA|SAIDA/.test(r.ponto.acao) ? 'ok' : 'in', '⏱', r.ponto ? r.ponto.monitor : 'Monitor', r.mensagem); self.atualizar(); }
+    else if (r.status === 'MONITOR') { Som.tocar('info'); self.mostrar('in', 'i', 'Crachá de monitor', r.mensagem); }
+    else {
+      Som.tocar('erro'); vibrar([80, 60, 80]); self.mostrar('er', '✕', nome || 'Não registrado', r.mensagem);
+      if (r.status === 'BLOQUEADO' && eAdmin() && r.paciente) {
+        var el = $('#chRes'); var b = document.createElement('button'); b.className = 'btn peq perigo'; b.textContent = 'Registrar mesmo assim (professor)';
+        b.onclick = function () { confirmar('Registrar presença', 'Registrar a presença de <b>' + esc(nome) + '</b> mesmo com a restrição indicada? A ação fica na auditoria.', 'Registrar').then(function (ok) { if (ok) self.processar(Object.assign({}, item, { id_cliente: uuid(), forcar: true })); }); };
+        el.appendChild(b);
+      }
+    }
+  },
+  excepcional: function (r, item) {
+    var self = this, nome = r.paciente ? r.paciente.nome : '';
+    modal('Participação excepcional', '<p><b>' + esc(nome) + '</b> não está vinculado(a) a esta turma nesta data.</p><p>Se a pessoa participou da sessão por motivo justificado (ex.: reposição), confirme e informe o motivo. A ocorrência fica registrada e gera alerta ao professor.</p>' +
+      '<label class="campo wide"><span>Motivo <span class="req">*</span></span><textarea id="exMot" placeholder="Ex.: reposição da aula de quinta-feira"></textarea></label>',
+      [{ t: 'Não registrar', cls: 'sec', fn: function () { self.mostrar('er', '✕', nome, 'Presença não registrada.'); } },
+       { t: 'Confirmar participação', fn: function (cx) {
+         var m = $('#exMot', cx).value.trim(); if (!m) { toast('Informe o motivo.', 'av'); return false; }
+         self.processar(Object.assign({}, item, { id_cliente: uuid(), confirmarExcepcional: true, justificativa: m }));
+       } }], { fixo: true });
+  },
+  desenharListas: function () {
+    var p = this.painel; if (!p) return;
+    var t = p.totais;
+    var c = $('#chCont'); if (c) c.innerHTML = '<div><b>' + t.esperados + '</b><span>Esperados</span></div><div><b style="color:var(--ok)">' + t.presentes + '</b><span>Presentes</span></div><div><b>' + t.aguardando + '</b><span>Aguardando</span></div><div><b>' + t.excepcionais + '</b><span>Excepcionais</span></div>';
+    var l = $('#chLista'); if (!l) return;
+    var self = this, aba = self.aba, html = '';
+    if (aba === 'aguardando') html = p.aguardando.length ? '<ul class="lista-p">' + p.aguardando.map(function (x) {
+      return '<li><span class="n"><b>' + esc(x.nome_social || x.nome) + '</b><span class="peq mut">' + esc(x.id_paciente) + '</span></span>' + (p.sessao.situacao === 'Em andamento' ? '<button class="btn peq sec" data-marcar="' + esc(x.id_paciente) + '">Marcar presença</button>' : '') + '</li>';
+    }).join('') + '</ul>' : '<div class="vazio">' + (t.esperados ? 'Todos os esperados já foram registrados.' : 'Nenhum participante vinculado e ativo nesta turma para esta data.') + '</div>';
+    else if (aba === 'presentes') html = p.presentes.length ? '<ul class="lista-p">' + p.presentes.map(function (x) {
+      return '<li><span class="n"><b>' + esc(x.nome_social || x.nome) + '</b><span class="peq mut">' + esc(x.hora) + ' · ' + esc({ QR: 'QR câmera', QR_FOTO: 'QR foto', LEITOR_EXTERNO: 'leitor', BUSCA_NOME: 'busca por nome', MANUAL: 'manual' }[x.metodo] || x.metodo) + (x.excepcional === 'SIM' ? ' · <b>excepcional</b>' : '') + '</span></span>' +
+        '<a class="btn peq sec" href="#/evolucao/nova?id_paciente=' + encodeURIComponent(x.id_paciente) + '&id_sessao=' + encodeURIComponent(p.sessao.id_sessao) + '&volta=' + encodeURIComponent('#/chamada/' + p.sessao.id_sessao) + '">Evolução</a></li>';
+    }).join('') + '</ul>' : '<div class="vazio">Nenhuma presença registrada ainda.</div>';
+    else if (aba === 'faltas') html = p.faltas.length ? '<ul class="lista-p">' + p.faltas.map(function (x) {
+      return '<li><span class="n"><b>' + esc(x.nome) + '</b><span class="peq mut">' + esc(x.justificativa || '') + '</span></span>' + badgeSit(x.status) + (x.status === 'FALTA' ? ' <button class="btn peq sec" data-just="' + esc(x.id_registro) + '">Justificar</button>' : '') + '</li>';
+    }).join('') + '</ul>' : '<div class="vazio">Sem faltas lançadas (as faltas são lançadas no encerramento).</div>';
+    else if (aba === 'monitores') html = p.monitores.length ? tabela(p.monitores, [{ k: 'nome', t: 'Monitor(a)' }, { k: 'entrada', t: 'Entrada' }, { k: 'saida', t: 'Saída' }]) : '<div class="vazio">Nenhum check-in de monitor nesta sessão.</div>';
+    else html = '<div id="chHist">' + self.histHtml() + '</div>';
+    l.innerHTML = html;
+    on(l, '[data-marcar]', 'click', function (e, b) {
+      var id = b.getAttribute('data-marcar'), x = p.aguardando.filter(function (a) { return a.id_paciente === id; })[0];
+      confirmar('Registrar presença', 'Registrar a presença de <b>' + esc(x ? x.nome : id) + '</b> sem leitura do QR?', 'Registrar').then(function (ok) { if (ok) self.processar({ id_paciente: id, metodo: 'BUSCA_NOME' }); });
+    });
+    on(l, '[data-just]', 'click', function (e, b) {
+      pedirTexto('Justificar falta', 'Justificativa', true).then(function (j) { if (j) call('faltaJustificar', { id_registro: b.getAttribute('data-just'), justificativa: j }).then(function () { toast('Falta justificada.', 'ok'); self.atualizar(); }).catch(falha); });
+    });
+  }
+};
+
+PAGINAS.chamada = function (a) {
+  Chamada.id = null;
+  if (a[0]) return telaChamada(a[0]);
+  view('<h1>Chamada</h1><div class="vazio">Carregando sessões de hoje…</div>');
+  return call('sessoesHoje').then(function (r) {
+    var h = '<h1>Chamada — ' + diaSem(r.hoje) + ', ' + dBr(r.hoje) + '</h1><div id="filaInfo" class="aviso av oculto"></div>';
+    var comSessao = {};
+    if (r.sessoes.length) {
+      h += '<div class="card"><h2>Sessões</h2><ul class="lista-p">' + r.sessoes.map(function (s) {
+        if (s.data === r.hoje) comSessao[s.id_turma] = 1;
+        return '<li><span class="n"><b>' + esc(s.turma) + '</b><span class="peq mut">' + dBr(s.data) + ' · ' + esc(s.hora_inicio || '') + ' · ' + esc(s.tipo_atividade || '') + '</span></span>' + badgeSit(s.situacao) + (s.atrasada ? ' <span class="bdg er">sem encerramento</span>' : '') +
+          ' <button class="btn ' + (s.situacao === 'Em andamento' ? '' : 'ac') + '" data-sessao="' + esc(s.id_sessao) + '" data-sit="' + esc(s.situacao) + '">' + (s.situacao === 'Em andamento' ? 'Continuar' : 'Iniciar chamada') + '</button></li>';
+      }).join('') + '</ul></div>';
+    }
+    var livres = r.turmas.filter(function (t) { return !comSessao[t.id_turma]; });
+    if (livres.length) h += '<div class="card"><h2>Abrir sessão de hoje</h2><p class="peq mut">Use quando a sessão não estiver no calendário. ' + (perfil() === 'MONITOR' ? 'Monitores podem abrir apenas sessões do dia das suas turmas.' : '') + '</p><div class="acoes">' +
+      livres.map(function (t) { return '<button class="btn sec" data-abrir="' + esc(t.id_turma) + '">+ ' + esc(t.nome) + (t.hora_inicio ? ' (' + esc(t.hora_inicio) + ')' : '') + '</button>'; }).join('') + '</div></div>';
+    if (!r.sessoes.length && !livres.length) h += '<div class="vazio">Nenhuma turma ativa disponível para o seu usuário.' + (eAdmin() ? ' Cadastre turmas ativas em <a href="#/turmas">Turmas</a>.' : '') + '</div>';
+    if (eAdmin()) h += '<p class="peq"><a href="#/sessoes">Abrir chamada de outra data (Sessões)</a></p>';
+    var m = view(h); Fila.indicador();
+    on(m, '[data-sessao]', 'click', function (e, b) {
+      var id = b.getAttribute('data-sessao');
+      if (b.getAttribute('data-sit') === 'Programada') call('sessaoIniciar', { id_sessao: id }).then(function () { go('#/chamada/' + id); }).catch(falha);
+      else go('#/chamada/' + id);
+    });
+    on(m, '[data-abrir]', 'click', function (e, b) { abrirSessaoHoje(b.getAttribute('data-abrir'), false); });
+  });
+};
+function abrirSessaoHoje(idTurma, forcar) {
+  call('sessaoCriar', { id_turma: idTurma, iniciar: true, forcar: forcar }).then(function (r) { go('#/chamada/' + r.id_sessao); }).catch(function (e) {
+    if (e.code === 'CONFIRMAR') confirmar('Confirmar abertura', esc(e.message), 'Abrir mesmo assim').then(function (ok) { if (ok) abrirSessaoHoje(idTurma, true); });
+    else falha(e);
+  });
+}
+
+function telaChamada(id) {
+  Chamada.id = id;
+  view('<div class="vazio">Carregando sessão…</div>');
+  return call('sessaoPainel', { id_sessao: id }).then(function (p) {
+    Chamada.painel = p;
+    var s = p.sessao, aberta = s.situacao === 'Em andamento';
+    var h = '<div class="acoes" style="justify-content:space-between;margin-top:0"><div><h1 style="margin:0">' + esc(s.turma) + '</h1><div class="mut">' + diaSem(s.data) + ', ' + dBr(s.data) + ' · ' + esc(s.hora_inicio || '') + (s.hora_fim ? '–' + esc(s.hora_fim) : '') + ' · ' + esc(s.tipo_atividade || '') + '</div></div>' + badgeSit(s.situacao) + '</div>' +
+      '<div id="filaInfo" class="aviso av oculto"></div><div class="contadores" id="chCont"></div>';
+    if (s.situacao === 'Programada') h += '<div class="aviso in">A sessão ainda não foi iniciada. <button class="btn peq" id="chIniciar">Iniciar sessão</button></div>';
+    if (s.situacao === 'Realizada') h += '<div class="aviso ok">Sessão encerrada. Registros adicionais só podem ser feitos pelo professor (reabertura ou correção auditada).</div>';
+    if (aberta) {
+      h += '<div id="chRes" class="resultado oculto"></div>' + scannerHtml() +
+        '<div class="card" style="margin-top:.6rem"><label class="campo"><span>Buscar participante pelo nome (quando não houver cartão)</span><input id="chBusca" placeholder="Digite ao menos 2 letras" autocomplete="off"></label><div id="chBuscaRes"></div></div>';
+    }
+    h += abas([['aguardando', 'Aguardando'], ['presentes', 'Presentes'], ['faltas', 'Faltas'], ['monitores', 'Monitores'], ['historico', 'Últimas leituras']], Chamada.aba) + '<div id="chLista"></div>';
+    if (aberta) h += '<div class="acoes" style="margin-top:1.5rem"><button class="btn perigo" id="chEncerrar">Encerrar sessão e lançar faltas</button></div>';
+    var m = view(h);
+    Chamada.desenharListas(); Fila.indicador();
+    bindAbas(m, function (a) { Chamada.aba = a; Chamada.desenharListas(); });
+    if ($('#chIniciar')) $('#chIniciar').onclick = function () { call('sessaoIniciar', { id_sessao: id }).then(function () { rotear(); }).catch(falha); };
+    if (aberta) {
+      scannerBind(m, function (code, metodo) { return Chamada.processar({ codigo: code, metodo: metodo || 'QR' }); });
+      var tb = null;
+      $('#chBusca').addEventListener('input', function (e) {
+        clearTimeout(tb); var v = e.target.value.trim();
+        if (v.length < 2) { $('#chBuscaRes').innerHTML = ''; return; }
+        tb = setTimeout(function () {
+          call('buscarParticipantes', { texto: v, id_sessao: id }, { silencioso: true }).then(function (l) {
+            var box = $('#chBuscaRes'); if (!box) return;
+            box.innerHTML = l.length ? '<ul class="lista-p">' + l.map(function (x) {
+              return '<li><span class="n"><b>' + esc(x.nome) + (x.nome_social ? ' (' + esc(x.nome_social) + ')' : '') + '</b><span class="peq mut">' + esc(x.id_paciente) + ' · ' + esc(x.turma || 'sem turma') + (x.vinculado ? '' : ' · <b>não vinculado(a) a esta turma</b>') + (x.situacao !== 'Ativo' ? ' · ' + esc(x.situacao) : '') + '</span></span><button class="btn peq" data-pac="' + esc(x.id_paciente) + '">Registrar</button></li>';
+            }).join('') + '</ul>' : '<div class="vazio">Nenhum participante encontrado.</div>';
+            on(box, '[data-pac]', 'click', function (ev, b) { $('#chBusca').value = ''; box.innerHTML = ''; Chamada.processar({ id_paciente: b.getAttribute('data-pac'), metodo: 'BUSCA_NOME' }); });
+          }).catch(falha);
+        }, 300);
+      });
+      $('#chEncerrar').onclick = encerrarSessao;
+      intervalo(function () { if (!document.hidden) Chamada.atualizar(); }, 15000);
+    }
+  });
+}
+function encerrarSessao() {
+  var p = Chamada.painel, pend = Fila.itens().filter(function (x) { return x.id_sessao === Chamada.id; });
+  if (pend.length) return toast('Há ' + pend.length + ' registro(s) desta sessão na fila sem envio. Envie antes de encerrar.', 'er', 7000);
+  Chamada.atualizar().then(function () {
+    p = Chamada.painel;
+    var corpo = '<p>Presentes: <b>' + p.totais.presentes + '</b>. Serão lançadas <b>' + p.aguardando.length + '</b> falta(s) para os participantes esperados que não registraram presença.</p>' +
+      '<p class="peq mut">Participantes afastados, desligados ou não vinculados na data não recebem falta. Informe justificativas, se houver:</p>' +
+      (p.aguardando.length ? p.aguardando.map(function (x) { return '<label class="campo wide" style="margin-bottom:.5rem"><span>' + esc(x.nome) + '</span><input data-jus="' + esc(x.id_paciente) + '" placeholder="Justificativa (opcional)"></label>'; }).join('') : '');
+    modal('Encerrar sessão', corpo, [{ t: 'Cancelar', cls: 'sec' }, { t: 'Encerrar sessão', cls: 'perigo', fn: function (cx) {
+      var j = {}; $$('[data-jus]', cx).forEach(function (i) { if (i.value.trim()) j[i.getAttribute('data-jus')] = i.value.trim(); });
+      return call('sessaoEncerrar', { id_sessao: Chamada.id, justificativas: j }).then(function (r) {
+        toast('Sessão encerrada: ' + r.presentes + ' presença(s), ' + r.faltasLancadas + ' falta(s) lançada(s).', 'ok', 6000); rotear();
+      });
+    } }], { semFoco: true });
+  });
+}
+
+/* =====================================================================
+   PONTO — check-in/out dos monitores, QR dinâmico, crachás, validação, carga horária
+   ===================================================================== */
+PAGINAS.ponto = function (a, q) {
+  if (perfil() === 'MONITOR') return pontoMonitor(q.aba || 'checkin');
+  var aba = q.aba || 'qr';
+  var m = view('<h1>Ponto e carga horária dos monitores</h1>' + abas([['qr', 'QR da sessão'], ['cracha', 'Ler crachás'], ['validacao', 'Validação'], ['carga', 'Carga horária'], ['manual', 'Lançamento manual']], aba) + '<div id="ptCont"></div>');
+  var abrir = function (x) { limparPaginaParcial(); ({ qr: pontoQr, cracha: pontoCracha, validacao: pontoValidacao, carga: pontoCarga, manual: pontoManual })[x]($('#ptCont')); };
+  bindAbas(m, abrir); abrir(aba);
+};
+function limparPaginaParcial() { Scan.parar(); S.timers.forEach(function (t) { clearInterval(t); clearTimeout(t); }); S.timers = []; }
+function seletorSessao(cont, cb) {
+  return call('sessoesHoje').then(function (r) {
+    var ss = r.sessoes;
+    if (!ss.length) { cont.innerHTML = '<div class="vazio">Nenhuma sessão hoje. Abra a sessão em <a href="#/chamada">Chamada</a> ou crie em <a href="#/sessoes">Sessões</a>.</div>'; return; }
+    cont.innerHTML = '<label class="campo" style="max-width:520px"><span>Sessão</span><select id="ptSess">' + opts(ss.map(function (s) { return { id: s.id_sessao, label: s.turma + ' — ' + dBr(s.data) + ' ' + (s.hora_inicio || '') + ' (' + s.situacao + ')' }; }), ss[0].id_sessao) + '</select></label><div id="ptSub"></div>';
+    var f = function () { limparPaginaParcial(); cb($('#ptSess').value, $('#ptSub')); };
+    $('#ptSess').onchange = f; f();
+  });
+}
+function pontoQr(cont) {
+  return seletorSessao(cont, function (id, sub) {
+    sub.innerHTML = '<div class="qr-sessao" id="qrBox"><div class="vazio">Gerando QR…</div></div><div class="acoes"><button class="btn sec" id="qrTela">⛶ Tela cheia</button></div><h3>Monitores nesta sessão</h3><div id="qrMon"></div>';
+    var J = Number(cfg('janela_qr')) || 30, venc = 0;
+    var gerar = function () {
+      call('qrSessaoCodigo', { id_sessao: id }, { silencioso: true }).then(function (r) {
+        var b = $('#qrBox'); if (!b) return;
+        venc = Date.now() + r.expiraEmMs + r.janela * 1000; // o servidor aceita a janela atual e a anterior
+        b.innerHTML = qrSvg(r.codigo, 'L') + '<div class="barra-tempo"><div id="qrBar" style="width:100%"></div></div><div class="peq mut">Monitores: leiam este QR em “Ponto” no celular para registrar entrada e, ao final, saída. O código muda a cada ' + r.janela + ' s.</div>';
+      }).catch(function (e) { var b = $('#qrBox'); if (b) b.innerHTML = '<div class="aviso er">' + esc(e.message) + '</div>'; });
+    };
+    var mon = function () { call('sessaoPainel', { id_sessao: id }, { silencioso: true }).then(function (p) { var el = $('#qrMon'); if (el) el.innerHTML = tabela(p.monitores, [{ k: 'nome', t: 'Monitor(a)' }, { k: 'entrada', t: 'Entrada' }, { k: 'saida', t: 'Saída' }], { vazio: 'Nenhum check-in ainda.' }); }).catch(function () { }); };
+    gerar(); mon();
+    intervalo(gerar, Math.max(5, J / 2) * 1000);
+    intervalo(mon, 15000);
+    intervalo(function () { var bar = $('#qrBar'); if (bar) bar.style.width = Math.max(0, Math.min(100, (venc - Date.now()) / (2 * J * 1000) * 100)) + '%'; }, 1000);
+    $('#qrTela').onclick = function () { var b = $('#qrBox'); if (b.requestFullscreen) b.requestFullscreen(); };
+  });
+}
+function resultadoPonto(r) {
+  var cls = { ENTRADA: 'ok', SAIDA: 'ok', JA_REGISTRADO: 'in' }[r.acao] || 'er';
+  Som.tocar(cls === 'ok' ? 'ok' : cls === 'in' ? 'info' : 'erro'); vibrar(cls === 'ok' ? 90 : [80, 60, 80]);
+  return '<div class="resultado ' + cls + '"><div class="sinal">' + ({ ENTRADA: '→', SAIDA: '←', JA_REGISTRADO: 'i' }[r.acao] || '✕') + '</div><div><div class="nome">' + esc({ ENTRADA: 'Entrada registrada', SAIDA: 'Saída registrada', JA_REGISTRADO: 'Já registrado' }[r.acao] || 'Não registrado') + '</div><div>' + esc(r.mensagem) + '</div></div></div>';
+}
+function pontoCracha(cont) {
+  return seletorSessao(cont, function (id, sub) {
+    sub.innerHTML = '<div id="crRes"></div>' + scannerHtml('Código do crachá');
+    scannerBind(sub, function (code) {
+      return call('pontoCracha', { codigo: code, id_sessao: id }, { silencioso: true }).then(function (r) { $('#crRes').innerHTML = resultadoPonto(r); }).catch(function (e) { Som.tocar('erro'); $('#crRes').innerHTML = '<div class="aviso er">' + esc(e.message) + '</div>'; });
+    });
+  });
+}
+function pontoValidacao(cont) {
+  cont.innerHTML = '<div class="filtros"><label class="campo"><span>Situação</span><select id="pvSt">' + opts(lista('status_validacao'), 'Pendente', 'Todas') + '</select></label>' +
+    '<label class="campo"><span>Monitor(a)</span><select id="pvMon">' + opts(refs('MONITORES') || [], '', 'Todos') + '</select></label>' +
+    '<label class="campo"><span>De</span><input type="date" id="pvIni"></label><label class="campo"><span>Até</span><input type="date" id="pvFim"></label></div>' +
+    '<div class="acoes"><button class="btn" id="pvVal">✓ Validar selecionados</button><button class="btn perigo" id="pvRec">Recusar selecionados</button></div><div id="pvTab"></div>' +
+    '<p class="peq mut">Somente registros validados contam como horas realizadas. Registros sem saída e sem duração informada não são validados (ajuste-os antes).</p>';
+  var rows = [];
+  var carregar = function () {
+    call('pontoListar', { status: $('#pvSt').value, id_monitor: $('#pvMon').value, dataIni: $('#pvIni').value, dataFim: $('#pvFim').value }).then(function (l) {
+      rows = l;
+      $('#pvTab').innerHTML = tabela(l, [{ k: 'monitor', t: 'Monitor(a)' }, { t: 'Data', f: function (r) { return dBr(r.data); } }, { k: 'tipo_atividade', t: 'Atividade' },
+        { t: 'Entrada', f: function (r) { return esc((r.checkin_em || '').substring(11, 16)); } }, { t: 'Saída', f: function (r) { return esc((r.checkout_em || '').substring(11, 16)); } },
+        { t: 'Min. brutos', num: 1, f: function (r) { return esc(r.minutos_brutos); } }, { t: 'Min. válidos', num: 1, f: function (r) { return esc(r.minutos_validos); } },
+        { t: 'Atraso', num: 1, f: function (r) { return r.atraso_min ? esc(r.atraso_min) + ' min' : ''; } }, { t: 'Situação', f: function (r) { return badgeSit(r.status_validacao); } },
+        { t: 'Ocorrência / descrição', f: function (r) { return esc([r.ocorrencia, r.descricao_atividade, r.justificativa].filter(Boolean).join(' | ')); } },
+        { t: '', f: function (r, i) { return '<button class="btn peq sec" data-aj="' + esc(r.id_registro) + '">Ajustar</button>'; } }], { check: true, vazio: 'Nenhum registro nesta situação.' });
+      bindTabela($('#pvTab'), rows, {});
+      on($('#pvTab'), '[data-aj]', 'click', function (e, b) { ajustarPonto(rows.filter(function (r) { return r.id_registro === b.getAttribute('data-aj'); })[0], carregar); });
+    }).catch(falha);
+  };
+  ['#pvSt', '#pvMon', '#pvIni', '#pvFim'].forEach(function (s) { $(s).onchange = carregar; });
+  $('#pvVal').onclick = function () {
+    var sel = selecionados($('#pvTab'), rows); if (!sel.length) return toast('Selecione registros.', 'av');
+    call('pontoValidar', { ids: sel.map(function (r) { return r.id_registro; }), decisao: 'Validado' }).then(function (r) {
+      toast(r.processados + ' registro(s) validado(s).' + (r.semDuracao.length ? ' ' + r.semDuracao.length + ' sem duração (não validados).' : ''), r.semDuracao.length ? 'av' : 'ok', 6000); carregar();
+    }).catch(falha);
+  };
+  $('#pvRec').onclick = function () {
+    var sel = selecionados($('#pvTab'), rows); if (!sel.length) return toast('Selecione registros.', 'av');
+    pedirTexto('Recusar registros', 'Motivo da recusa', true).then(function (m) { if (m) call('pontoValidar', { ids: sel.map(function (r) { return r.id_registro; }), decisao: 'Recusado', justificativa: m }).then(function () { toast('Registros recusados.', 'ok'); carregar(); }).catch(falha); });
+  };
+  carregar();
+}
+function ajustarPonto(r, depois) {
+  var dt = function (v) { return v ? String(v).substring(0, 16) : ''; };
+  modal('Ajustar registro — ' + r.monitor, '<p class="peq mut">' + dBr(r.data) + ' · ' + esc(r.tipo_atividade) + '</p><div class="form">' +
+    '<label class="campo"><span>Entrada</span><input type="datetime-local" id="ajIn" value="' + esc(dt(r.checkin_em)) + '"></label>' +
+    '<label class="campo"><span>Saída</span><input type="datetime-local" id="ajOut" value="' + esc(dt(r.checkout_em)) + '"></label>' +
+    '<label class="campo"><span>Duração (min) — se não houver entrada/saída</span><input id="ajMin" inputmode="numeric" value="' + esc(r.minutos_brutos || '') + '"></label>' +
+    '<label class="campo wide"><span>Justificativa da correção <span class="req">*</span></span><textarea id="ajJus"></textarea></label></div>' +
+    '<h3>Validar com duração diferente</h3><label class="campo"><span>Minutos válidos (opcional)</span><input id="ajVal" inputmode="numeric"></label>',
+    [{ t: 'Cancelar', cls: 'sec' },
+     { t: 'Salvar correção', fn: function (cx) {
+       var j = $('#ajJus', cx).value.trim(); if (!j) { toast('Informe a justificativa.', 'av'); return false; }
+       var p = { id_registro: r.id_registro, justificativa: j }, ci = $('#ajIn', cx).value, co = $('#ajOut', cx).value;
+       if (dt(r.checkin_em) !== ci) p.checkin_em = ci ? ci + ':00' : '';
+       if (dt(r.checkout_em) !== co) p.checkout_em = co ? co + ':00' : '';
+       if ($('#ajMin', cx).value !== String(r.minutos_brutos || '')) p.minutos = $('#ajMin', cx).value;
+       return call('pontoManual', p).then(function () { toast('Registro corrigido (aguardando validação).', 'ok'); depois(); });
+     } },
+     { t: 'Validar', fn: function (cx) {
+       return call('pontoValidar', { ids: [r.id_registro], decisao: 'Validado', minutos_validos: $('#ajVal', cx).value, justificativa: $('#ajJus', cx).value.trim() }).then(function (x) {
+         if (x.semDuracao.length) { toast('Registro sem duração: informe a saída ou a duração antes de validar.', 'er', 6000); return false; }
+         toast('Registro validado.', 'ok'); depois();
+       });
+     } }]);
+}
+function pontoCarga(cont) {
+  cont.innerHTML = '<div class="filtros"><label class="campo"><span>Semestre</span><select id="chSem">' + opts(refs('SEMESTRES') || [], cfg('semestre_atual'), 'Todos') + '</select></label></div><div id="chTab"></div>';
+  var carregar = function () {
+    call('cargaHoraria', { id_semestre: $('#chSem').value }).then(function (l) {
+      $('#chTab').innerHTML = tabela(l, [{ k: 'nome', t: 'Monitor(a)' }, { k: 'fase', t: 'Fase' }, { k: 'situacao', t: 'Situação' },
+        { t: 'Prevista (h)', num: 1, f: function (r) { return r.prevista_h === null ? '<span class="mut">não informada</span>' : esc(num(r.prevista_h)); } },
+        { t: 'Validadas (h)', num: 1, f: function (r) { return '<b>' + esc(num(r.validadas_h)) + '</b>'; } }, { t: 'Aguardando (h)', num: 1, f: function (r) { return esc(num(r.pendentes_h)); } },
+        { t: 'Saldo (h)', num: 1, f: function (r) { return r.saldo_h === null ? '' : esc(num(r.saldo_h)); } }, { t: 'Incompletos', num: 1, k: 'incompletos' },
+        { t: 'Sessões (presença/devidas)', f: function (r) { return r.sessoes_devidas ? r.sessoes_presente + '/' + r.sessoes_devidas + ' (' + pct(r.frequencia) + ')' : '<span class="mut">sem sessões encerradas</span>'; } },
+        { t: 'Acumulado (h)', num: 1, f: function (r) { return esc(num(r.acumulado_h)); } }], { click: function (r) { go('#/monitor/' + r.id_monitor + '?aba=horas'); }, vazio: 'Nenhum monitor cadastrado.' });
+      bindTabela($('#chTab'), l, { click: function (r) { go('#/monitor/' + r.id_monitor + '?aba=horas'); } });
+    }).catch(falha);
+  };
+  $('#chSem').onchange = carregar; carregar();
+}
+function pontoManual(cont) {
+  cont.innerHTML = '<div class="card"><p class="peq mut">Lançamento pelo professor (ex.: monitor sem celular, atividade fora das sessões). Exige justificativa e fica na auditoria.</p><div class="form">' +
+    '<label class="campo"><span>Monitor(a) <span class="req">*</span></span><select id="pmMon">' + opts(refs('MONITORES') || [], '', '—') + '</select></label>' +
+    '<label class="campo"><span>Tipo de atividade <span class="req">*</span></span><select id="pmTipo">' + opts(lista('tipo_atividade'), 'Atendimento à comunidade') + '</select></label>' +
+    '<label class="campo"><span>Data <span class="req">*</span></span><input type="date" id="pmData" value="' + hoje() + '"></label>' +
+    '<label class="campo"><span>Sessão (opcional, código)</span><input id="pmSess" placeholder="Ex.: S00012"></label>' +
+    '<label class="campo"><span>Entrada</span><input type="time" id="pmIn"></label><label class="campo"><span>Saída</span><input type="time" id="pmOut"></label>' +
+    '<label class="campo"><span>Ou duração (min)</span><input id="pmMin" inputmode="numeric"></label>' +
+    '<label class="campo wide"><span>Descrição da atividade</span><textarea id="pmDesc"></textarea></label>' +
+    '<label class="campo wide"><span>Justificativa <span class="req">*</span></span><textarea id="pmJus"></textarea></label></div>' +
+    '<div class="acoes"><button class="btn" id="pmSalvar">Lançar</button></div></div>';
+  $('#pmSalvar').onclick = function () {
+    var d = $('#pmData').value, p = { id_monitor: $('#pmMon').value, tipo_atividade: $('#pmTipo').value, data: d, id_sessao: $('#pmSess').value.trim(), descricao: $('#pmDesc').value, justificativa: $('#pmJus').value.trim(), minutos: $('#pmMin').value };
+    if ($('#pmIn').value) p.checkin_em = d + 'T' + $('#pmIn').value + ':00';
+    if ($('#pmOut').value) p.checkout_em = d + 'T' + $('#pmOut').value + ':00';
+    if (!p.id_monitor) return toast('Escolha o monitor.', 'av');
+    call('pontoManual', p).then(function () { toast('Lançamento registrado (aguardando validação).', 'ok'); pontoManual(cont); }).catch(falha);
+  };
+}
+function pontoMonitor(aba) {
+  var m = view('<h1>Ponto e horas</h1>' + abas([['checkin', 'Check-in / check-out'], ['horas', 'Minhas horas'], ['atividade', 'Declarar atividade'], ['registros', 'Meus registros']], aba) + '<div id="ptCont"></div>');
+  var abrir = function (x) {
+    limparPaginaParcial(); var c = $('#ptCont');
+    if (x === 'checkin') {
+      c.innerHTML = '<div class="aviso in">Leia o <b>QR da sessão</b> exibido na tela do professor: a primeira leitura registra a <b>entrada</b>; a leitura ao final registra a <b>saída</b>.</div><div id="mpRes"></div>' + scannerHtml('Código do QR da sessão');
+      scannerBind(c, function (code) {
+        return call('pontoQrSessao', { codigo: code }, { silencioso: true }).then(function (r) { $('#mpRes').innerHTML = resultadoPonto(r); })
+          .catch(function (e) { Som.tocar('erro'); $('#mpRes').innerHTML = '<div class="aviso er">' + esc(e.message) + (e.code === 'REDE' ? ' O ponto exige conexão: tente novamente.' : '') + '</div>'; });
+      });
+    } else if (x === 'horas') {
+      call('cargaHoraria', { id_semestre: cfg('semestre_atual') }).then(function (l) { var r = l[0]; c.innerHTML = r ? detalheCarga(r) : '<div class="aviso av">Seu usuário não está associado a um cadastro de monitor. Procure o professor.</div>'; }).catch(falha);
+    } else if (x === 'atividade') {
+      c.innerHTML = '<div class="card"><p class="peq mut">Atividades extensionistas fora das sessões (planejamento, reuniões, capacitações…). Ficam pendentes até a validação do professor.</p><div class="form">' +
+        '<label class="campo"><span>Data <span class="req">*</span></span><input type="date" id="adData" max="' + hoje() + '" value="' + hoje() + '"></label>' +
+        '<label class="campo"><span>Duração (min) <span class="req">*</span></span><input id="adMin" inputmode="numeric"></label>' +
+        '<label class="campo"><span>Tipo <span class="req">*</span></span><select id="adTipo">' + opts(lista('tipo_atividade').filter(function (t) { return t !== 'Atendimento à comunidade'; }), 'Planejamento') + '</select></label>' +
+        '<label class="campo"><span>Turma (opcional)</span><select id="adTurma">' + opts((refs('TURMAS') || []).filter(function (t) { return !S.meta.turmasUsuario || S.meta.turmasUsuario.indexOf(t.id) >= 0; }), '', '—') + '</select></label>' +
+        '<label class="campo wide"><span>Descrição <span class="req">*</span></span><textarea id="adDesc"></textarea></label></div><div class="acoes"><button class="btn" id="adSalvar">Enviar para validação</button></div></div>';
+      $('#adSalvar').onclick = function () {
+        call('atividadeRegistrar', { data: $('#adData').value, minutos: $('#adMin').value, tipo_atividade: $('#adTipo').value, id_turma: $('#adTurma').value, descricao: $('#adDesc').value })
+          .then(function () { toast('Atividade enviada para validação.', 'ok'); abrir('registros'); }).catch(falha);
+      };
+    } else {
+      call('pontoListar', {}).then(function (l) {
+        c.innerHTML = tabela(l, [{ t: 'Data', f: function (r) { return dBr(r.data); } }, { k: 'tipo_atividade', t: 'Atividade' }, { t: 'Entrada', f: function (r) { return esc((r.checkin_em || '').substring(11, 16)); } },
+          { t: 'Saída', f: function (r) { return esc((r.checkout_em || '').substring(11, 16)); } }, { k: 'minutos_brutos', t: 'Min. registrados', num: 1 }, { k: 'minutos_validos', t: 'Min. válidos', num: 1 },
+          { t: 'Situação', f: function (r) { return badgeSit(r.status_validacao); } }, { t: 'Observação', f: function (r) { return esc([r.ocorrencia, r.justificativa].filter(Boolean).join(' | ')); } }], { vazio: 'Nenhum registro.' });
+      }).catch(falha);
+    }
+  };
+  bindAbas(m, abrir); abrir(aba);
+}
+function detalheCarga(r) {
+  var lin = function (o) { var k = Object.keys(o).sort(); return k.length ? tabela(k.map(function (x) { return { k: x, h: Math.round(o[x] / 6) / 10 }; }), [{ k: 'k', t: 'Período / tipo' }, { t: 'Horas validadas', num: 1, f: function (x) { return esc(num(x.h)); } }]) : '<div class="vazio">Sem horas validadas.</div>'; };
+  return '<div class="tiles">' + tile(r.validadas_h, 'Horas validadas') + tile(r.pendentes_h, 'Aguardando validação') + tile(r.prevista_h, 'Carga prevista (h)') + tile(r.saldo_h, 'Saldo a cumprir (h)') +
+    tile(r.frequencia === null ? null : pct(r.frequencia), 'Frequência nas sessões') + tile(r.acumulado_h, 'Acumulado (todos os períodos)') + '</div>' +
+    (r.incompletos ? '<div class="aviso av">' + r.incompletos + ' registro(s) incompleto(s) (entrada sem saída). Avise o professor para ajuste.</div>' : '') +
+    '<div class="grade"><div><h3>Por tipo de atividade</h3>' + lin(r.porTipo) + '</div><div><h3>Por mês</h3>' + lin(r.porMes) + '</div><div><h3>Por semestre</h3>' + lin(r.porSemestre) + '</div></div>';
+}
+
+/* =====================================================================
+   PACIENTES
+   ===================================================================== */
+var CAMPOS_PAC = ['nome', 'nome_social', 'data_nascimento', 'sexo', 'telefone', 'contato_emergencia_nome', 'contato_emergencia_telefone', 'data_ingresso', 'semestre_ingresso', 'situacao', 'autorizacao_imagem', 'termo_consentimento', 'observacoes'];
+PAGINAS.pacientes = function (a, q) {
+  var h = '<div class="acoes" style="justify-content:space-between;margin-top:0"><h1 style="margin:0">Pacientes</h1>' + (eAdmin() ? '<a class="btn" href="#/paciente/novo">+ Novo paciente</a>' : '') + '</div>' +
+    '<div class="filtros"><label class="campo" style="flex:3 1 260px"><span>Buscar</span><input id="pcBusca" placeholder="Nome, nome social ou código" value="' + esc(q.texto || '') + '"></label>' +
+    '<label class="campo"><span>Situação</span><select id="pcSit">' + opts(lista('situacao_paciente'), q.situacao === undefined ? 'Ativo' : q.situacao, 'Todas') + '</select></label>' +
+    '<label class="campo"><span>Turma</span><select id="pcTur">' + opts(refs('TURMAS') || [], q.turma || '', 'Todas') + '</select></label></div><div id="pcTab"></div>';
+  var m = view(h), tb = null;
+  var carregar = function () {
+    var f = {}; if ($('#pcSit').value) f.situacao = $('#pcSit').value; if ($('#pcTur').value) f.turma_atual = $('#pcTur').value;
+    call('pacientesListar', { texto: $('#pcBusca').value.trim(), filtros: f }).then(function (r) {
+      var cols = [{ k: 'id_paciente', t: 'Código' }, { t: 'Nome', f: function (x) { return '<b>' + esc(x.nome) + '</b>' + (x.nome_social ? '<br><span class="peq mut">' + esc(x.nome_social) + '</span>' : ''); } },
+        { t: 'Turma', f: function (x) { return esc(turmaNome(x.turma_atual)); } }, { t: 'Situação', f: function (x) { return badgeSit(x.situacao); } },
+        { t: 'Idade', num: 1, f: function (x) { return x.idade === null || x.idade === undefined ? '<span class="mut">—</span>' : esc(x.idade); } }];
+      if (eAdmin()) cols.push({ t: 'QR', f: function (x) { return x.tem_qr ? '<span class="bdg ok">ativo</span>' : '<span class="bdg er">sem QR</span>'; } });
+      $('#pcTab').innerHTML = '<p class="peq mut">' + r.total + ' registro(s).</p>' + tabela(r.rows, cols, { click: 1 });
+      bindTabela($('#pcTab'), r.rows, { click: function (x) { go('#/paciente/' + x.id_paciente); } });
+    }).catch(falha);
+  };
+  $('#pcBusca').addEventListener('input', function () { clearTimeout(tb); tb = setTimeout(carregar, 300); });
+  $('#pcSit').onchange = carregar; $('#pcTur').onchange = carregar;
+  carregar();
+};
+PAGINAS.paciente = function (a, q) {
+  if (a[0] === 'novo') return novoPaciente(q);
+  var id = a[0];
+  return call('pacienteObter', { id: id }).then(function (p) {
+    var aba = q.aba || 'cadastro';
+    var lst = [['cadastro', 'Cadastro'], ['frequencia', 'Frequência'], ['avaliacoes', 'Avaliações'], ['evolucoes', 'Evoluções']];
+    if (S.meta.tabelas.CONDICOES_SAUDE) lst.push(['saude', 'Saúde']);
+    if (S.meta.tabelas.ENCAMINHAMENTOS) lst.push(['encaminhamentos', 'Encaminhamentos']);
+    lst.push(['vinculos', 'Turmas']);
+    if (eAdmin()) lst.push(['qr', 'QR / carteirinha']);
+    var h = '<p class="peq"><a href="#/pacientes">← Pacientes</a></p><div class="acoes" style="justify-content:space-between;margin:0"><div><h1 style="margin:0">' + esc(p.nome) + '</h1><div class="mut">' + esc(p.id_paciente) +
+      (p.nome_social ? ' · nome social: ' + esc(p.nome_social) : '') + ' · ' + esc(turmaNome(p.turma_atual) || 'sem turma') + (p.idade !== null && p.idade !== undefined ? ' · ' + p.idade + ' anos' : '') + '</div></div>' + badgeSit(p.situacao) + '</div>';
+    if (p.revisao && p.revisao.length) h += '<div class="aviso av">Este cadastro está em <b>revisão cadastral</b>: ' + p.revisao.map(function (r) { return esc(r.tipo + ': ' + [r.id_a && (r.id_a + ' ' + (r.nome_a || '')), r.id_b && (r.id_b + ' ' + (r.nome_b || ''))].filter(Boolean).join(' / ')); }).join('; ') + '. <a href="#/config?aba=revisao">Revisar</a></div>';
+    h += abas(lst, aba) + '<div id="pdCont"></div>';
+    var m = view(h);
+    var abrir = function (x) { ({ cadastro: pacCadastro, frequencia: pacFrequencia, avaliacoes: pacAvaliacoes, evolucoes: pacEvolucoes, saude: pacSub('CONDICOES_SAUDE'), encaminhamentos: pacSub('ENCAMINHAMENTOS'), vinculos: pacVinculos, qr: pacQr })[x]($('#pdCont'), p); };
+    bindAbas(m, abrir); abrir(aba);
+  });
+};
+function camposPac() { return S.meta.tabelas.PACIENTES.fields; }
+function pacCadastro(c, p) {
+  var fs = camposPac();
+  if (!eAdmin()) { c.innerHTML = '<div class="card">' + formHtml(fs, p, { ro: true }) + '</div>'; return; }
+  var edit = fs.filter(function (f) { return CAMPOS_PAC.indexOf(f.k) >= 0; }), info = fs.filter(function (f) { return CAMPOS_PAC.indexOf(f.k) < 0; });
+  c.innerHTML = '<div class="card">' + formHtml(edit, p) + '<div class="acoes"><button class="btn" id="pcSalvar">Salvar alterações</button></div><p class="peq mut">As alterações ficam registradas no histórico (auditoria), com o valor anterior e o novo. Campos não informados permanecem vazios.</p></div>' +
+    '<div class="card"><h3>Registro</h3>' + formHtml(info, p, { ro: true }) + '</div>';
+  $('#pcSalvar').onclick = function () {
+    var r = lerForm(c, edit); r.id_paciente = p.id_paciente;
+    var desl = r.situacao === 'Desligado' && p.situacao !== 'Desligado';
+    (desl ? confirmar('Desligamento', 'Ao marcar “Desligado”, os vínculos ativos com turmas serão encerrados hoje (o histórico é preservado). Confirmar?', 'Confirmar') : Promise.resolve(true)).then(function (ok) {
+      if (ok) call('pacienteSalvar', { registro: r }).then(function () { toast('Cadastro atualizado.', 'ok'); rotear(); }).catch(falha);
+    });
+  };
+}
+function novoPaciente(q) {
+  var fs = camposPac().filter(function (f) { return CAMPOS_PAC.indexOf(f.k) >= 0; });
+  var m = view('<p class="peq"><a href="#/pacientes">← Pacientes</a></p><h1>Novo paciente</h1><div class="card">' + formHtml(fs, { situacao: 'Ativo', data_ingresso: hoje(), semestre_ingresso: cfg('semestre_atual') }) +
+    '<div class="form" style="margin-top:.75rem"><label class="campo"><span>Turma</span><select id="npTurma">' + opts((refs('TURMAS') || []).filter(function (t) { return t.situacao === 'Ativa'; }), '', 'Sem turma (vincular depois)') + '</select></label></div>' +
+    '<div class="aviso in peq">Preencha apenas o que foi informado pela pessoa. Campos sem informação ficam em branco. O QR Code é gerado automaticamente e contém apenas um código de identificação.</div>' +
+    '<div class="acoes"><button class="btn" id="npSalvar">Cadastrar e gerar QR</button></div></div>');
+  var enviar = function (confirmarDup) {
+    var r = lerForm(m, fs); r.id_turma = $('#npTurma').value;
+    call('pacienteSalvar', { registro: r, confirmarDuplicidade: !!confirmarDup }).then(function (x) {
+      if (x.duplicidade) {
+        modal('Possível cadastro duplicado', '<p>Já existe(m) cadastro(s) com nome semelhante:</p><ul>' + x.duplicidade.map(function (d) { return '<li><a href="#/paciente/' + esc(d.id_paciente) + '">' + esc(d.id_paciente + ' — ' + d.nome) + '</a> (' + esc(d.situacao) + ')</li>'; }).join('') + '</ul><p>Se for a mesma pessoa, abra o cadastro existente (e, se necessário, reative-o). Cadastre um novo somente se forem pessoas diferentes.</p>',
+          [{ t: 'Voltar', cls: 'sec' }, { t: 'São pessoas diferentes — cadastrar', fn: function () { enviar(true); } }]);
+        return;
+      }
+      toast('Paciente cadastrado: ' + x.id_paciente, 'ok'); go('#/paciente/' + x.id_paciente + '?aba=qr');
+    }).catch(function (e) { if (e.code === 'LOTADA') toast(e.message + ' Cadastre sem turma e inclua na lista de espera, se for o caso.', 'er', 8000); else falha(e); });
+  };
+  $('#npSalvar').onclick = function () { enviar(false); };
+}
+function pacFrequencia(c, p) {
+  call('frequenciaPaciente', { id: p.id_paciente }).then(function (r) {
+    var h = '<div class="tiles">' + tile(r.faltasConsecutivas, 'Faltas consecutivas (atuais)') + '</div><h3>Resumo por semestre (registros do SIG-VEM)</h3>' +
+      tabela(r.resumo, [{ k: 'semestre', t: 'Semestre' }, { k: 'presencas', t: 'Presenças', num: 1 }, { k: 'faltas', t: 'Faltas', num: 1 }, { k: 'justificadas', t: 'Justificadas', num: 1 }, { t: 'Comparecimento', num: 1, f: function (x) { return nd(x.taxa, pct); } }], { vazio: 'Ainda não há sessões registradas no SIG-VEM para este paciente.' });
+    if (r.historicoMigrado && r.historicoMigrado.length) h += '<h3>Histórico da planilha anterior (migrado sem alteração)</h3>' + tabela(r.historicoMigrado, [{ t: 'Período', f: function (x) { return esc(x.rotulo + ' ' + x.ano); } }, { k: 'presencas', t: 'Presenças', num: 1 }, { k: 'faltas', t: 'Faltas', num: 1 }, { k: 'justificadas', t: 'Justificadas', num: 1 }, { t: '% registrado', num: 1, f: function (x) { return esc(x.perc); } }, { k: 'classificacao', t: 'Classificação registrada' }]);
+    h += '<h3>Registros por sessão</h3><div id="pfTab"></div>';
+    if (eAdmin()) h += '<div class="acoes"><button class="btn sec" id="pfIncluir">+ Incluir registro em sessão (correção)</button></div>';
+    c.innerHTML = h;
+    var cols = [{ t: 'Data', f: function (x) { return dBr(x.data); } }, { k: 'turma', t: 'Turma' }, { t: 'Situação', f: function (x) { return badgeSit(x.status) + (x.excepcional === 'SIM' ? ' <span class="bdg in">excepcional</span>' : ''); } }, { k: 'hora', t: 'Hora' }, { k: 'metodo', t: 'Método' }, { k: 'justificativa', t: 'Justificativa' }];
+    if (eAdmin()) cols.push({ t: '', f: function (x) { return '<button class="btn peq sec" data-cor="' + esc(x.id_registro) + '">Corrigir</button>'; } });
+    $('#pfTab').innerHTML = tabela(r.registros, cols, { vazio: 'Sem registros de sessão.' });
+    on(c, '[data-cor]', 'click', function (e, b) { corrigirFreq({ id_registro: b.getAttribute('data-cor') }, function () { pacFrequencia(c, p); }); });
+    if ($('#pfIncluir')) $('#pfIncluir').onclick = function () { corrigirFreq({ id_paciente: p.id_paciente, nova: true }, function () { pacFrequencia(c, p); }); };
+  }).catch(falha);
+}
+function corrigirFreq(o, depois) {
+  modal(o.nova ? 'Incluir registro de frequência' : 'Corrigir frequência', (o.nova ? '<label class="campo"><span>Código da sessão</span><input id="cfSess" placeholder="Ex.: S00012"></label>' : '') +
+    '<div class="form"><label class="campo"><span>Situação correta</span><select id="cfSt">' + opts([{ id: 'PRESENTE', label: 'Presente' }, { id: 'FALTA', label: 'Falta' }, { id: 'FALTA_JUSTIFICADA', label: 'Falta justificada' }], 'PRESENTE') + '</select></label>' +
+    '<label class="campo wide"><span>Justificativa da falta (se houver)</span><input id="cfJus"></label><label class="campo wide"><span>Motivo da correção <span class="req">*</span></span><textarea id="cfMot"></textarea></label></div><p class="peq mut">A correção fica registrada na auditoria com o valor anterior.</p>',
+    [{ t: 'Cancelar', cls: 'sec' }, { t: 'Salvar', fn: function (cx) {
+      var p = { status: $('#cfSt', cx).value, justificativa: $('#cfJus', cx).value, motivo: $('#cfMot', cx).value.trim() };
+      if (o.nova) { p.id_sessao = $('#cfSess', cx).value.trim(); p.id_paciente = o.id_paciente; } else p.id_registro = o.id_registro;
+      return call('frequenciaCorrigir', p).then(function () { toast('Frequência corrigida.', 'ok'); depois(); });
+    } }]);
+}
+function pacAvaliacoes(c, p) {
+  call('avaliacoesComparar', { id_paciente: p.id_paciente }).then(function (l) {
+    var h = '<div class="acoes"><a class="btn" href="#/t/AVALIACOES/novo?id_paciente=' + encodeURIComponent(p.id_paciente) + '&volta=' + encodeURIComponent('#/paciente/' + p.id_paciente + '?aba=avaliacoes') + '">+ Registrar avaliação / reavaliação</a></div>';
+    h += l.length ? l.map(function (x) {
+      return '<div class="card"><h3>' + esc(x.instrumento) + (x.unidade ? ' <span class="mut peq">(' + esc(x.unidade) + ')</span>' : '') + '</h3>' +
+        tabela(x.medidas, [{ t: 'Data', f: function (m) { return dBr(m.data); } }, { k: 'tipo', t: 'Tipo' }, { k: 'resultado', t: 'Resultado' }, { k: 'avaliador', t: 'Avaliador(a)' }]) +
+        (x.diferenca !== null ? '<p class="peq">Diferença entre a primeira e a última medida numérica: <b>' + esc(num(x.diferenca)) + '</b> ' + esc(x.unidade || '') + ' (valor registrado; a interpretação clínica cabe ao fisioterapeuta).</p>' : '') + '</div>';
+    }).join('') : '<div class="vazio">Nenhuma avaliação registrada.</div>';
+    c.innerHTML = h;
+  }).catch(falha);
+}
+function pacEvolucoes(c, p) {
+  call('listar', { tabela: 'EVOLUCOES', filtros: { id_paciente: p.id_paciente }, ordenar: 'data', desc: true }).then(function (r) {
+    c.innerHTML = '<div class="acoes"><a class="btn" href="#/evolucao/nova?id_paciente=' + encodeURIComponent(p.id_paciente) + '&volta=' + encodeURIComponent('#/paciente/' + p.id_paciente + '?aba=evolucoes') + '">+ Nova evolução</a>' +
+      (eAdmin() ? '<button class="btn sec" id="peHist">📄 Gerar histórico de evoluções (Google Docs/PDF)</button>' : '') + '</div>' +
+      tabela(r.rows, [{ t: 'Data', f: function (e) { return dBr(e.data); } }, { t: 'Turma', f: function (e) { return esc(turmaNome(e.id_turma)); } }, { k: 'academico_responsavel', t: 'Acadêmico(a)' }, { t: 'Situação', f: function (e) { return badgeSit(e.status); } }, { t: 'Intervenções', f: function (e) { return esc(String(e.intervencoes || '').substring(0, 90)); } }], { click: 1, vazio: 'Nenhuma evolução registrada.' });
+    bindTabela(c, r.rows, { click: function (e) { go('#/evolucao/' + e.id_evolucao + '?volta=' + encodeURIComponent('#/paciente/' + p.id_paciente + '?aba=evolucoes')); } });
+    if ($('#peHist')) $('#peHist').onclick = function () { gerarDoc('docHistoricoEvolucoes', { id_paciente: p.id_paciente }); };
+  }).catch(falha);
+}
+function pacSub(tab) {
+  return function (c, p) {
+    call('listar', { tabela: tab, filtros: { id_paciente: p.id_paciente } }).then(function (r) {
+      var mt = S.meta.tabelas[tab];
+      c.innerHTML = (mt.podeGravar ? '<div class="acoes"><a class="btn" href="#/t/' + tab + '/novo?id_paciente=' + encodeURIComponent(p.id_paciente) + '&volta=' + encodeURIComponent('#/paciente/' + p.id_paciente + '?aba=' + (tab === 'CONDICOES_SAUDE' ? 'saude' : 'encaminhamentos')) + '">+ Novo registro</a></div>' : '') +
+        tabela(r.rows, colunasPadrao(tab).filter(function (cc) { return cc.k !== 'id_paciente'; }), { click: 1, vazio: 'Nenhum registro.' });
+      bindTabela(c, r.rows, { click: function (x) { go('#/t/' + tab + '/' + x[mt.idField] + '?volta=' + encodeURIComponent(location.hash)); } });
+    }).catch(falha);
+  };
+}
+function pacVinculos(c, p) {
+  c.innerHTML = tabela(p.vinculos, [{ k: 'turma', t: 'Turma' }, { k: 'id_semestre', t: 'Semestre' }, { t: 'Início', f: function (v) { return v.data_inicio ? dBr(v.data_inicio) : '<span class="mut">não informado</span>'; } }, { t: 'Fim', f: function (v) { return dBr(v.data_fim); } }, { t: 'Situação', f: function (v) { return badgeSit(v.situacao); } }, { k: 'motivo', t: 'Motivo' },
+    { t: '', f: function (v) { return eAdmin() && v.situacao === 'Ativo' ? '<button class="btn peq sec" data-enc="' + esc(v.id_vinculo) + '">Encerrar / afastar</button>' : ''; } }], { vazio: 'Sem vínculos registrados.' }) +
+    (eAdmin() ? '<div class="acoes"><button class="btn" id="pvTransf">Transferir de turma</button><button class="btn sec" id="pvVinc">Vincular a turma (sem encerrar a atual)</button></div><p class="peq mut">Vínculos anteriores nunca são apagados: transferências e encerramentos ficam no histórico.</p>' : '');
+  if (!eAdmin()) return;
+  var turmaSel = '<label class="campo"><span>Turma</span><select id="vtT">' + opts((refs('TURMAS') || []).filter(function (t) { return t.situacao === 'Ativa'; }), '', '—') + '</select></label><label class="campo"><span>A partir de</span><input type="date" id="vtD" value="' + hoje() + '"></label><label class="campo wide"><span>Motivo</span><input id="vtM"></label>';
+  $('#pvTransf').onclick = function () {
+    modal('Transferir de turma', '<div class="form">' + turmaSel + '</div>', [{ t: 'Cancelar', cls: 'sec' }, { t: 'Transferir', fn: function (cx) {
+      return call('pacienteTransferir', { id: p.id_paciente, id_turma: $('#vtT', cx).value, data: $('#vtD', cx).value, motivo: $('#vtM', cx).value }).then(function () { toast('Transferência registrada.', 'ok'); rotear(); });
+    } }]);
+  };
+  $('#pvVinc').onclick = function () {
+    modal('Vincular a turma', '<div class="form">' + turmaSel + '</div>', [{ t: 'Cancelar', cls: 'sec' }, { t: 'Vincular', fn: function (cx) {
+      return call('pacienteVincular', { tipo: 'PACIENTE', id: p.id_paciente, id_turma: $('#vtT', cx).value, data: $('#vtD', cx).value, motivo: $('#vtM', cx).value }).then(function () { toast('Vínculo criado.', 'ok'); rotear(); });
+    } }]);
+  };
+  on(c, '[data-enc]', 'click', function (e, b) {
+    modal('Encerrar ou afastar vínculo', '<div class="form"><label class="campo"><span>Situação</span><select id="evS">' + opts(['Encerrado', 'Afastado'], 'Encerrado') + '</select></label><label class="campo"><span>Data</span><input type="date" id="evD" value="' + hoje() + '"></label><label class="campo wide"><span>Motivo</span><input id="evM"></label></div><p class="peq mut">Após o encerramento/afastamento, o participante deixa de receber faltas nas sessões desta turma.</p>',
+      [{ t: 'Cancelar', cls: 'sec' }, { t: 'Confirmar', fn: function (cx) { return call('vinculoEncerrar', { id_vinculo: b.getAttribute('data-enc'), situacao: $('#evS', cx).value, data: $('#evD', cx).value, motivo: $('#evM', cx).value }).then(function () { toast('Vínculo atualizado.', 'ok'); rotear(); }); } }]);
+  });
+}
+function pacQr(c, p) {
+  var q = p.qr;
+  c.innerHTML = q ? '<div class="grade"><div class="card centro"><div style="max-width:260px;margin:auto">' + qrSvg(q.token) + '</div><p class="peq mut">Via ' + esc(q.via) + ' · emitido em ' + dBr(q.emitido_em) + '<br>O QR contém apenas o código de identificação, sem dados pessoais.</p></div>' +
+    '<div class="card"><h3>Ações</h3><div class="acoes"><button class="btn" id="qrImp">🖨 Imprimir carteirinha</button></div><div class="acoes"><button class="btn sec" id="qrReem">Reemitir (nova via)</button><button class="btn perigo" id="qrRev">Revogar (perda/extravio)</button></div><p class="peq mut">Ao reemitir ou revogar, o cartão anterior deixa de funcionar imediatamente. O histórico de credenciais é mantido.</p></div></div>'
+    : '<div class="aviso av">Este cadastro não tem QR ativo.</div><div class="acoes"><button class="btn" id="qrReem">Emitir nova via</button></div>';
+  if ($('#qrImp')) $('#qrImp').onclick = function () { imprimirCartoes([{ id: p.id_paciente, nome: p.nome, nome_social: p.nome_social, turma: turmaNome(p.turma_atual), token: q.token, via: q.via }], 'PACIENTE'); };
+  $('#qrReem').onclick = function () {
+    pedirTexto('Reemitir QR', 'Motivo (ex.: cartão danificado)', false).then(function (m) { if (m !== null) call('credencialReemitir', { tipo: 'PACIENTE', id: p.id_paciente, motivo: m }).then(function (r) { toast('Nova via ' + r.via + ' emitida.', 'ok'); go('#/paciente/' + p.id_paciente + '?aba=qr'); }).catch(falha); });
+  };
+  if ($('#qrRev')) $('#qrRev').onclick = function () {
+    pedirTexto('Revogar QR', 'Motivo (ex.: cartão perdido)', true).then(function (m) { if (m) call('credencialRevogar', { tipo: 'PACIENTE', id: p.id_paciente, motivo: m }).then(function () { toast('QR revogado.', 'ok'); go('#/paciente/' + p.id_paciente + '?aba=qr'); }).catch(falha); });
+  };
+}
+
+/* =====================================================================
+   MONITORES (professor)
+   ===================================================================== */
+var CAMPOS_MON = ['nome', 'registro_academico', 'email', 'telefone', 'fase_atual', 'data_ingresso', 'data_desligamento', 'funcao', 'carga_horaria_prevista', 'documentos_entregues', 'situacao', 'observacoes_professor'];
+PAGINAS.monitores = function () {
+  return call('monitoresListar').then(function (l) {
+    var m = view('<div class="acoes" style="justify-content:space-between;margin-top:0"><h1 style="margin:0">Monitores</h1><a class="btn" href="#/monitor/novo">+ Novo monitor</a></div>' +
+      (l.length ? '' : '<div class="aviso in">Nenhum monitor cadastrado. A planilha original não continha a lista de monitores: cadastre-os aqui (os crachás com QR são gerados automaticamente).</div>') +
+      tabela(l, [{ k: 'id_monitor', t: 'Código' }, { t: 'Nome', f: function (x) { return '<b>' + esc(x.nome) + '</b>'; } }, { k: 'fase_atual', t: 'Fase' }, { k: 'funcao', t: 'Função' }, { t: 'Turmas', f: function (x) { return esc(x.turmas.map(function (t) { return t.turma; }).join(', ')); } },
+        { t: 'Situação', f: function (x) { return badgeSit(x.situacao); } }, { t: 'Acesso', f: function (x) { return x.login ? '<span class="bdg ok">' + esc(x.login) + '</span>' : '<span class="bdg">sem usuário</span>'; } }, { t: 'Crachá', f: function (x) { return x.tem_qr ? '<span class="bdg ok">ativo</span>' : '<span class="bdg er">sem QR</span>'; } }], { click: 1 }));
+    bindTabela(m, l, { click: function (x) { go('#/monitor/' + x.id_monitor); } });
+  });
+};
+PAGINAS.monitor = function (a, q) {
+  var fs = S.meta.tabelas.MONITORES.fields, edit = fs.filter(function (f) { return CAMPOS_MON.indexOf(f.k) >= 0; });
+  if (a[0] === 'novo') {
+    var m = view('<p class="peq"><a href="#/monitores">← Monitores</a></p><h1>Novo monitor</h1><div class="card">' + formHtml(edit, { situacao: 'Ativo', data_ingresso: hoje() }) +
+      '<h3>Turmas</h3><div class="acoes">' + (refs('TURMAS') || []).filter(function (t) { return t.situacao === 'Ativa'; }).map(function (t) { return '<label class="btn sec peq"><input type="checkbox" data-tm="' + esc(t.id) + '"> ' + esc(t.label) + '</label>'; }).join('') + '</div>' +
+      '<div class="acoes"><button class="btn" id="nmSalvar">Cadastrar e gerar crachá</button></div></div>');
+    $('#nmSalvar').onclick = function () {
+      var r = lerForm(m, edit); r.turmas = $$('[data-tm]:checked', m).map(function (c) { return c.getAttribute('data-tm'); });
+      call('monitorSalvar', { registro: r }).then(function (x) { toast('Monitor cadastrado: ' + x.id_monitor, 'ok'); go('#/monitor/' + x.id_monitor); }).catch(falha);
+    };
+    return;
+  }
+  return call('monitoresListar').then(function (l) {
+    var mo = l.filter(function (x) { return x.id_monitor === a[0]; })[0];
+    if (!mo) return view('<div class="vazio">Monitor não encontrado.</div>');
+    var aba = q.aba || 'cadastro';
+    var m = view('<p class="peq"><a href="#/monitores">← Monitores</a></p><div class="acoes" style="justify-content:space-between;margin:0"><div><h1 style="margin:0">' + esc(mo.nome) + '</h1><div class="mut">' + esc(mo.id_monitor) + ' · ' + esc(mo.fase_atual || 'fase não informada') + '</div></div>' + badgeSit(mo.situacao) + '</div>' +
+      abas([['cadastro', 'Cadastro'], ['turmas', 'Turmas'], ['horas', 'Carga horária'], ['documentos', 'Declarações'], ['cracha', 'Crachá'], ['acesso', 'Acesso']], aba) + '<div id="mdCont"></div>');
+    var abrir = function (x) {
+      var c = $('#mdCont');
+      if (x === 'cadastro') {
+        c.innerHTML = '<div class="card">' + formHtml(edit, mo) + '<div class="acoes"><button class="btn" id="mdSalvar">Salvar</button></div></div>';
+        $('#mdSalvar').onclick = function () { var r = lerForm(c, edit); r.id_monitor = mo.id_monitor; call('monitorSalvar', { registro: r }).then(function () { toast('Cadastro atualizado.', 'ok'); }).catch(falha); };
+      } else if (x === 'turmas') {
+        c.innerHTML = tabela(mo.turmas, [{ k: 'turma', t: 'Turma (vínculo ativo)' }, { t: '', f: function (t) { return '<button class="btn peq sec" data-enc="' + esc(t.id_vinculo) + '">Encerrar vínculo</button>'; } }], { vazio: 'Sem vínculo ativo com turmas.' }) +
+          '<div class="card" style="margin-top:1rem"><h3>Vincular a uma turma</h3><div class="form"><label class="campo"><span>Turma</span><select id="mvT">' + opts((refs('TURMAS') || []).filter(function (t) { return t.situacao === 'Ativa'; }), '', '—') + '</select></label>' +
+          '<label class="campo"><span>Função</span><select id="mvF">' + opts(lista('funcao_monitor'), mo.funcao || 'Monitor(a)') + '</select></label><label class="campo"><span>Início</span><input type="date" id="mvD" value="' + hoje() + '"></label></div><div class="acoes"><button class="btn" id="mvOk">Vincular</button></div></div>';
+        $('#mvOk').onclick = function () { call('monitorVincular', { tipo: 'MONITOR', id: mo.id_monitor, id_turma: $('#mvT').value, funcao: $('#mvF').value, fase: mo.fase_atual, data: $('#mvD').value }).then(function () { toast('Vínculo criado.', 'ok'); rotear(); }).catch(falha); };
+        on(c, '[data-enc]', 'click', function (e, b) { pedirTexto('Encerrar vínculo', 'Motivo', false).then(function (mt) { if (mt !== null) call('vinculoEncerrar', { id_vinculo: b.getAttribute('data-enc'), motivo: mt }).then(function () { toast('Vínculo encerrado.', 'ok'); rotear(); }).catch(falha); }); });
+      } else if (x === 'horas') {
+        c.innerHTML = '<div class="filtros"><label class="campo"><span>Semestre</span><select id="mhS">' + opts(refs('SEMESTRES') || [], cfg('semestre_atual'), 'Todos') + '</select></label></div><div id="mhC"></div>';
+        var ld = function () { call('cargaHoraria', { id_monitor: mo.id_monitor, id_semestre: $('#mhS').value }).then(function (r) { $('#mhC').innerHTML = detalheCarga(r[0]) + '<p><a href="#/ponto?aba=validacao">Validar registros pendentes</a></p>'; }).catch(falha); };
+        $('#mhS').onchange = ld; ld();
+      } else if (x === 'documentos') {
+        c.innerHTML = '<div class="card"><p class="peq mut">Documentos gerados no Google Docs e em PDF, organizados no Drive. Carga horária usa somente horas validadas. Certificados são minutas para validação institucional.</p><div class="form">' +
+          '<label class="campo"><span>Documento</span><select id="mdTipo">' + opts([{ id: 'participacao', label: 'Declaração de participação' }, { id: 'carga_horaria', label: 'Declaração de carga horária' }, { id: 'historico', label: 'Histórico de participação' }, { id: 'certificado', label: 'Minuta de certificado' }], 'participacao') + '</select></label>' +
+          '<label class="campo"><span>Período</span><select id="mdSem">' + opts(refs('SEMESTRES') || [], cfg('semestre_atual'), 'Todo o período') + '</select></label></div><div class="acoes"><button class="btn" id="mdGerar">Gerar documento</button></div></div>';
+        $('#mdGerar').onclick = function () { gerarDoc('docDeclaracao', { id_monitor: mo.id_monitor, tipo: $('#mdTipo').value, id_semestre: $('#mdSem').value }); };
+      } else if (x === 'cracha') {
+        call('cartoesDados', { tipo: 'MONITOR' }).then(function (cs) {
+          var cr = cs.filter(function (z) { return z.id === mo.id_monitor; })[0];
+          c.innerHTML = cr && cr.token ? '<div class="grade"><div class="card centro"><div style="max-width:240px;margin:auto">' + qrSvg(cr.token) + '</div><p class="peq mut">Via ' + esc(cr.via) + '</p></div><div class="card"><div class="acoes"><button class="btn" id="crImp">🖨 Imprimir crachá</button><button class="btn sec" id="crRe">Reemitir</button><button class="btn perigo" id="crRv">Revogar</button></div></div></div>'
+            : '<div class="aviso av">Sem crachá ativo.</div><div class="acoes"><button class="btn" id="crRe">Emitir crachá</button></div>';
+          if ($('#crImp')) $('#crImp').onclick = function () { imprimirCartoes([cr], 'MONITOR'); };
+          $('#crRe').onclick = function () { pedirTexto('Reemitir crachá', 'Motivo', false).then(function (mt) { if (mt !== null) call('credencialReemitir', { tipo: 'MONITOR', id: mo.id_monitor, motivo: mt }).then(function () { toast('Crachá emitido.', 'ok'); abrir('cracha'); }).catch(falha); }); };
+          if ($('#crRv')) $('#crRv').onclick = function () { pedirTexto('Revogar crachá', 'Motivo', true).then(function (mt) { if (mt) call('credencialRevogar', { tipo: 'MONITOR', id: mo.id_monitor, motivo: mt }).then(function () { toast('Crachá revogado.', 'ok'); abrir('cracha'); }).catch(falha); }); };
+        }).catch(falha);
+      } else {
+        c.innerHTML = mo.login ? '<div class="aviso ok">Usuário de acesso: <b>' + esc(mo.login) + '</b>. Para redefinir o PIN, use <a href="#/config?aba=usuarios">Configurações → Usuários</a>.</div>'
+          : '<div class="card"><p>Crie o acesso do monitor ao aplicativo (perfil MONITOR, vinculado a este cadastro). Um PIN temporário será exibido uma única vez.</p><div class="form"><label class="campo"><span>Login</span><input id="maL" value="' + esc(String(mo.nome || '').split(' ')[0].toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '') + '.' + String(mo.id_monitor).toLowerCase()) + '"></label></div><div class="acoes"><button class="btn" id="maOk">Criar acesso</button></div></div>';
+        if ($('#maOk')) $('#maOk').onclick = function () {
+          call('usuarioSalvar', { registro: { nome: mo.nome, login: $('#maL').value.trim(), email: mo.email || '', perfil: 'MONITOR', id_monitor: mo.id_monitor, ativo: 'SIM' } }).then(function (r) { mostrarPin($('#maL').value.trim(), r.pinTemporario); }).catch(falha);
+        };
+      }
+    };
+    bindAbas(m, abrir); abrir(aba);
+  });
+};
+function mostrarPin(login, pin) {
+  modal('PIN temporário', '<p>Login: <b>' + esc(login) + '</b></p><p style="font-size:2rem;font-weight:800;letter-spacing:4px;text-align:center">' + esc(pin) + '</p><div class="aviso av">Anote e entregue pessoalmente. Este PIN não será exibido novamente e deverá ser trocado no primeiro acesso. Não envie por grupos de mensagens.</div>', [{ t: 'Entendi', fn: function () { rotear(); } }], { fixo: true });
+}
+
+/* =====================================================================
+   TURMAS e SEMESTRES
+   ===================================================================== */
+PAGINAS.turmas = function () {
+  var m = view('<div class="acoes" style="justify-content:space-between;margin-top:0"><h1 style="margin:0">Turmas</h1>' + (eAdmin() ? '<div class="acoes" style="margin:0"><a class="btn" href="#/t/TURMAS/novo?volta=%23%2Fturmas">+ Nova turma</a><a class="btn sec" href="#/t/SEMESTRES">Semestres</a></div>' : '') + '</div>' +
+    '<div class="filtros"><label class="campo"><span>Semestre</span><select id="tuSem">' + opts(refs('SEMESTRES') || [], cfg('semestre_atual'), 'Todos') + '</select></label></div><div id="tuL"></div>');
+  var ld = function () {
+    call('turmasResumo', { id_semestre: $('#tuSem').value }).then(function (l) {
+      $('#tuL').innerHTML = l.length ? '<div class="grade">' + l.map(function (t) {
+        var incompleto = !t.dia_semana || !t.capacidade;
+        return '<div class="card"><div class="acoes" style="justify-content:space-between;margin:0"><h2 style="margin:0">' + esc(t.nome) + '</h2>' + badgeSit(t.situacao) + '</div>' +
+          '<p class="mut">' + esc(t.id_semestre) + ' · ' + esc(t.dia_semana || 'dia não informado') + ' · ' + esc(t.hora_inicio || '--:--') + (t.hora_fim ? '–' + esc(t.hora_fim) : '') + (t.local ? ' · ' + esc(t.local) : '') + '</p>' +
+          '<div class="tiles" style="grid-template-columns:repeat(3,1fr)">' + tile(t.ocupacao, 'Vinculados ativos') + tile(t.capacidade ? Number(t.capacidade) : null, 'Capacidade') + tile(t.vagas, 'Vagas') + '</div>' +
+          (t.lotada ? '<div class="aviso er">Turma lotada.</div>' : '') + (incompleto && eAdmin() ? '<div class="aviso av peq">Informe dia da semana e capacidade para gerar o calendário e controlar vagas.</div>' : '') +
+          '<p class="peq">Monitores: ' + (Array.isArray(t.monitores) ? (t.monitores.length ? esc(t.monitores.join(', ')) : '<span class="mut">nenhum</span>') : t.monitores) + (eAdmin() ? ' · Lista de espera: ' + t.lista_espera : '') + '</p>' +
+          '<div class="acoes">' + (perfil() !== 'COORDENACAO' ? '<button class="btn peq sec" data-mem="' + esc(t.id_turma) + '">Membros</button>' : '') + (eAdmin() ? '<a class="btn peq sec" href="#/t/TURMAS/' + esc(t.id_turma) + '?volta=%23%2Fturmas">Editar</a><button class="btn peq sec" data-ger="' + esc(t.id_turma) + '">Gerar calendário</button>' : '') + '</div></div>';
+      }).join('') + '</div>' : '<div class="vazio">Nenhuma turma neste semestre.</div>';
+      on($('#tuL'), '[data-mem]', 'click', function (e, b) { membrosTurma(b.getAttribute('data-mem')); });
+      on($('#tuL'), '[data-ger]', 'click', function (e, b) { gerarCalendario(b.getAttribute('data-ger')); });
+    }).catch(falha);
+  };
+  $('#tuSem').onchange = ld; ld();
+};
+function membrosTurma(id) {
+  call('turmaMembros', { id_turma: id }).then(function (l) {
+    modal('Membros — ' + turmaNome(id), tabela(l, [{ k: 'tipo', t: 'Tipo' }, { k: 'nome', t: 'Nome' }, { t: 'Vínculo', f: function (x) { return badgeSit(x.situacao_vinculo); } }, { t: 'Cadastro', f: function (x) { return badgeSit(x.situacao_pessoa); } }, { t: 'Início', f: function (x) { return dBr(x.data_inicio); } }, { t: 'Fim', f: function (x) { return dBr(x.data_fim); } }]));
+  }).catch(falha);
+}
+function gerarCalendario(id) {
+  modal('Gerar calendário de sessões — ' + turmaNome(id), '<p class="peq mut">Cria sessões “Programadas” no dia da semana da turma, pulando datas que já têm sessão e feriados/recessos cadastrados na Agenda.</p><div class="form"><label class="campo"><span>De</span><input type="date" id="gcI" value="' + hoje() + '"></label><label class="campo"><span>Até</span><input type="date" id="gcF"></label>' +
+    '<label class="campo"><span>Tipo de atividade</span><select id="gcT">' + opts(lista('tipo_atividade'), 'Atendimento à comunidade') + '</select></label><label class="campo"><span>Responsável</span><input id="gcR" value="' + esc(cfg('professor')) + '"></label></div>',
+    [{ t: 'Cancelar', cls: 'sec' }, { t: 'Gerar', fn: function (cx) {
+      return call('sessoesGerar', { id_turma: id, dataIni: $('#gcI', cx).value, dataFim: $('#gcF', cx).value, tipo_atividade: $('#gcT', cx).value, responsavel: $('#gcR', cx).value }).then(function (r) {
+        toast(r.criadas + ' sessão(ões) criada(s).' + (r.ignoradas.length ? ' ' + r.ignoradas.length + ' data(s) ignorada(s).' : ''), 'ok', 6000);
+      });
+    } }]);
+}
+
+/* =====================================================================
+   SESSÕES e CALENDÁRIO
+   ===================================================================== */
+PAGINAS.sessoes = function (a, q) {
+  var modo = q.modo || 'lista', mes = q.mes || hoje().substring(0, 7);
+  var h = '<div class="acoes" style="justify-content:space-between;margin-top:0"><h1 style="margin:0">Sessões e calendário</h1><div class="acoes" style="margin:0">' +
+    (perfil() !== 'COORDENACAO' ? '<button class="btn" id="seNova">+ Nova sessão</button>' : '') + '</div></div>' +
+    abas([['lista', 'Lista'], ['calendario', 'Calendário']], modo) + '<div id="seC"></div>';
+  var m = view(h);
+  if ($('#seNova')) $('#seNova').onclick = novaSessao;
+  var abrir = function (x) { modo = x; if (x === 'lista') sessoesLista($('#seC'), q); else sessoesCalendario($('#seC'), mes); };
+  bindAbas(m, abrir); abrir(modo);
+};
+function sessoesLista(c, q) {
+  c.innerHTML = '<div class="filtros"><label class="campo"><span>De</span><input type="date" id="slI" value="' + (q.de || addDias(hoje(), -30)) + '"></label><label class="campo"><span>Até</span><input type="date" id="slF" value="' + (q.ate || addDias(hoje(), 60)) + '"></label>' +
+    '<label class="campo"><span>Turma</span><select id="slT">' + opts(refs('TURMAS') || [], '', 'Todas') + '</select></label><label class="campo"><span>Situação</span><select id="slS">' + opts(lista('status_sessao'), '', 'Todas') + '</select></label></div><div id="slTab"></div>';
+  var rows = [];
+  var ld = function () {
+    call('sessoesListar', { dataIni: $('#slI').value, dataFim: $('#slF').value, id_turma: $('#slT').value, situacao: $('#slS').value, asc: true }).then(function (l) {
+      rows = l;
+      $('#slTab').innerHTML = tabela(l, [{ t: 'Data', f: function (s) { return diaSem(s.data).substring(0, 3) + ' ' + dBr(s.data); } }, { t: 'Horário', f: function (s) { return esc((s.hora_inicio || '') + (s.hora_fim ? '–' + s.hora_fim : '')); } }, { k: 'turma', t: 'Turma' }, { k: 'tipo_atividade', t: 'Atividade' }, { k: 'tema', t: 'Tema' },
+        { t: 'Situação', f: function (s) { return badgeSit(s.situacao) + (s.motivo_cancelamento ? '<br><span class="peq mut">' + esc(s.motivo_cancelamento) + '</span>' : ''); } },
+        { t: 'Presentes / esperados', num: 1, f: function (s) { return s.situacao === 'Realizada' ? esc(s.total_presentes + ' / ' + s.total_esperados) : ''; } },
+        { t: '', f: function (s) { return '<button class="btn peq sec" data-ac="' + esc(s.id_sessao) + '">Ações</button>'; } }], { vazio: 'Nenhuma sessão no período.' });
+      on($('#slTab'), '[data-ac]', 'click', function (e, b) { acoesSessao(rows.filter(function (s) { return s.id_sessao === b.getAttribute('data-ac'); })[0], ld); });
+    }).catch(falha);
+  };
+  ['#slI', '#slF', '#slT', '#slS'].forEach(function (s) { $(s).onchange = ld; }); ld();
+}
+function acoesSessao(s, depois) {
+  var p = perfil(), bt = [];
+  if (p !== 'COORDENACAO' && ['Programada', 'Em andamento'].indexOf(s.situacao) >= 0) bt.push('<a class="btn" href="#/chamada/' + esc(s.id_sessao) + '">📷 Abrir chamada</a>');
+  if (p === 'ADMIN' && s.situacao === 'Realizada') bt.push('<a class="btn sec" href="#/chamada/' + esc(s.id_sessao) + '">Ver chamada</a>');
+  if (p === 'ADMIN') {
+    if (['Programada', 'Em andamento'].indexOf(s.situacao) >= 0) bt.push('<button class="btn sec" data-x="cancelar">Cancelar</button>');
+    if (s.situacao === 'Programada') bt.push('<button class="btn sec" data-x="remarcar">Remarcar (reposição)</button>');
+    if (s.situacao === 'Realizada') bt.push('<button class="btn sec" data-x="reabrir">Reabrir</button>', '<button class="btn sec" data-x="evol">📄 Documento de evoluções</button>');
+    if (['Programada', 'Em andamento'].indexOf(s.situacao) >= 0) bt.push('<a class="btn sec" href="#/t/SESSOES/' + esc(s.id_sessao) + '?volta=%23%2Fsessoes">Editar tema/observações</a>');
+  }
+  var cx = modal(s.turma + ' — ' + dBr(s.data), '<p class="mut">' + esc(s.id_sessao) + ' · ' + esc(s.tipo_atividade || '') + ' · ' + esc(s.situacao) + '</p><div class="acoes">' + (bt.join('') || '<span class="mut">Sem ações disponíveis.</span>') + '</div>');
+  on(cx, 'a', 'click', fecharModal);
+  on(cx, '[data-x]', 'click', function (e, b) {
+    var x = b.getAttribute('data-x');
+    if (x === 'cancelar') pedirTexto('Cancelar sessão', 'Motivo do cancelamento', true).then(function (mt) { if (mt) call('sessaoCancelar', { id_sessao: s.id_sessao, motivo: mt }).then(function () { toast('Sessão cancelada.', 'ok'); depois(); }).catch(falha); });
+    if (x === 'reabrir') pedirTexto('Reabrir sessão', 'Motivo da reabertura (fica na auditoria)', true).then(function (mt) { if (mt) call('sessaoReabrir', { id_sessao: s.id_sessao, motivo: mt }).then(function () { toast('Sessão reaberta.', 'ok'); depois(); }).catch(falha); });
+    if (x === 'evol') gerarDoc('docEvolucoesSessao', { data: s.data, id_turma: s.id_turma });
+    if (x === 'remarcar') modal('Remarcar sessão', '<div class="form"><label class="campo"><span>Nova data</span><input type="date" id="rmD"></label><label class="campo"><span>Início</span><input type="time" id="rmH" value="' + esc(s.hora_inicio || '') + '"></label><label class="campo wide"><span>Motivo</span><input id="rmM"></label></div>',
+      [{ t: 'Cancelar', cls: 'sec' }, { t: 'Remarcar', fn: function (c2) { return call('sessaoRemarcar', { id_sessao: s.id_sessao, novaData: $('#rmD', c2).value, hora_inicio: $('#rmH', c2).value, motivo: $('#rmM', c2).value }).then(function () { toast('Sessão remarcada.', 'ok'); depois(); }); } }]);
+  });
+}
+function novaSessao() {
+  var tur = (refs('TURMAS') || []).filter(function (t) { return t.situacao === 'Ativa' && (!S.meta.turmasUsuario || S.meta.turmasUsuario.indexOf(t.id) >= 0); });
+  modal('Nova sessão', '<div class="form"><label class="campo"><span>Turma</span><select id="nsT">' + opts(tur, '', '—') + '</select></label><label class="campo"><span>Data</span><input type="date" id="nsD" value="' + hoje() + '"' + (perfil() === 'MONITOR' ? ' disabled' : '') + '></label>' +
+    '<label class="campo"><span>Início</span><input type="time" id="nsH"></label><label class="campo"><span>Tipo</span><select id="nsTp">' + opts(lista('tipo_atividade'), 'Atendimento à comunidade') + '</select></label><label class="campo wide"><span>Tema</span><input id="nsTm"></label></div>',
+    [{ t: 'Cancelar', cls: 'sec' }, { t: 'Criar', fn: function (cx) {
+      var p = { id_turma: $('#nsT', cx).value, data: $('#nsD', cx).value, hora_inicio: $('#nsH', cx).value, tipo_atividade: $('#nsTp', cx).value, tema: $('#nsTm', cx).value };
+      return call('sessaoCriar', p).then(function () { toast('Sessão criada.', 'ok'); rotear(); }).catch(function (e) {
+        if (e.code !== 'CONFIRMAR') throw e;
+        return confirmar('Confirmar', esc(e.message), 'Criar mesmo assim').then(function (ok) { if (ok) return call('sessaoCriar', Object.assign(p, { forcar: true })).then(function () { toast('Sessão criada.', 'ok'); rotear(); }); });
+      });
+    } }]);
+}
+function sessoesCalendario(c, mes) {
+  var y = +mes.substring(0, 4), mo = +mes.substring(5, 7), ini = new Date(y, mo - 1, 1), fim = new Date(y, mo, 0);
+  var dIni = addDias(mes + '-01', -ini.getDay()), dFim = addDias(mes + '-' + p2(fim.getDate()), 6 - fim.getDay());
+  var ant = new Date(y, mo - 2, 1), prox = new Date(y, mo, 1);
+  var mesTxt = ini.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+  Promise.all([call('sessoesListar', { dataIni: dIni, dataFim: dFim, asc: true }), call('listar', { tabela: 'AGENDA', limite: 2000 }).catch(function () { return { rows: [] }; })]).then(function (r) {
+    var por = {};
+    r[0].forEach(function (s) { (por[s.data] = por[s.data] || []).push('<a class="ev ' + (s.situacao === 'Realizada' ? 'real' : s.situacao === 'Cancelada' || s.situacao === 'Remarcada' ? 'canc' : '') + '" href="#/sessoes?modo=lista&de=' + s.data + '&ate=' + s.data + '" title="' + esc(s.turma + ' ' + (s.hora_inicio || '') + ' ' + s.situacao) + '">' + esc((s.hora_inicio || '') + ' ' + s.turma) + '</a>'); });
+    r[1].rows.forEach(function (e) { if (e.data >= dIni && e.data <= dFim) (por[e.data] = por[e.data] || []).push('<span class="ev ' + (e.suspende_sessoes === 'SIM' ? 'feriado' : '') + '" title="' + esc(e.titulo) + '">' + esc(e.titulo) + '</span>'); });
+    var h = '<div class="acoes" style="justify-content:space-between"><a class="btn sec peq" href="#/sessoes?modo=calendario&mes=' + ant.getFullYear() + '-' + p2(ant.getMonth() + 1) + '">←</a><h2 style="margin:0;text-transform:capitalize">' + esc(mesTxt) + '</h2><a class="btn sec peq" href="#/sessoes?modo=calendario&mes=' + prox.getFullYear() + '-' + p2(prox.getMonth() + 1) + '">→</a></div><div class="cal">' +
+      ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map(function (d) { return '<div class="cab">' + d + '</div>'; }).join('');
+    for (var d = dIni; d <= dFim; d = addDias(d, 1)) h += '<div class="dia' + (d.substring(0, 7) !== mes ? ' fora' : '') + (d === hoje() ? ' hoje' : '') + '"><b>' + (+d.substring(8)) + '</b>' + (por[d] || []).join('') + '</div>';
+    c.innerHTML = h + '</div><p class="peq mut">Verde: realizada · Azul: programada/em andamento · Riscado: cancelada/remarcada · Vermelho: evento que suspende sessões.' + (eAdmin() ? ' A sincronização com o Google Agenda é feita diariamente (se configurada) ou em Configurações → Manutenção.' : '') + '</p>';
+  }).catch(falha);
+}
+
+/* =====================================================================
+   CARTEIRINHAS E CRACHÁS (85,6 × 54 mm, 10 por folha A4)
+   ===================================================================== */
+PAGINAS.cartoes = function (a, q) {
+  var tipo = q.tipo || 'PACIENTE';
+  var m = view('<h1>Carteirinhas e crachás</h1>' + abas([['PACIENTE', 'Carteirinhas (pacientes)'], ['MONITOR', 'Crachás (monitores)']], tipo) +
+    '<div class="filtros"><label class="campo" style="flex:2 1 220px"><span>Buscar</span><input id="caB"></label>' + (tipo === 'PACIENTE' ? '<label class="campo"><span>Turma</span><select id="caT">' + opts((refs('TURMAS') || []).map(function (t) { return { id: turmaNome(t.id), label: t.label }; }), '', 'Todas') + '</select></label>' : '') +
+    '<label class="campo"><span>Situação</span><select id="caS">' + opts(lista(tipo === 'PACIENTE' ? 'situacao_paciente' : 'situacao_monitor'), 'Ativo', 'Todas') + '</select></label></div>' +
+    '<div class="acoes"><button class="btn" id="caImp">🖨 Imprimir selecionadas</button><span class="mut peq" id="caN"></span></div><div id="caTab"></div>' +
+    '<div class="aviso in peq">Tamanho padrão de cartão (85,6 × 54 mm), 10 por folha A4. Na janela de impressão, escolha “Salvar como PDF” para gerar o arquivo. Use escala 100% (sem “ajustar à página”). As carteirinhas contêm nome e código; guarde os arquivos em local restrito.</div>');
+  bindAbas(m, function (x) { go('#/cartoes?tipo=' + x); });
+  return call('cartoesDados', { tipo: tipo }).then(function (l) {
+    var rows = [];
+    var ld = function () {
+      var b = ($('#caB').value || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''), t = $('#caT') ? $('#caT').value : '', s = $('#caS').value;
+      rows = l.filter(function (c) { return (!s || c.situacao === s) && (!t || c.turma === t) && (!b || (c.nome + ' ' + c.nome_social + ' ' + c.id).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').indexOf(b) >= 0); })
+        .sort(function (x, y) { return String(x.nome).localeCompare(String(y.nome), 'pt-BR'); });
+      $('#caTab').innerHTML = tabela(rows, [{ k: 'id', t: 'Código' }, { t: 'Nome', f: function (c) { return esc(c.nome) + (c.nome_social ? ' <span class="mut">(' + esc(c.nome_social) + ')</span>' : ''); } }, { k: 'turma', t: tipo === 'PACIENTE' ? 'Turma' : 'Fase' }, { t: 'Situação', f: function (c) { return badgeSit(c.situacao); } }, { t: 'QR', f: function (c) { return c.token ? 'via ' + esc(c.via) : '<span class="bdg er">sem QR ativo</span>'; } }], { check: true, vazio: 'Nenhum cadastro.' });
+      bindTabela($('#caTab'), rows, {});
+      $('#caN').textContent = rows.length + ' cadastro(s) listado(s)';
+    };
+    $('#caB').addEventListener('input', ld); if ($('#caT')) $('#caT').onchange = ld; $('#caS').onchange = ld; ld();
+    $('#caImp').onclick = function () {
+      var sel = selecionados($('#caTab'), rows).filter(function (c) { return c.token; });
+      if (!sel.length) return toast('Selecione cadastros com QR ativo.', 'av');
+      imprimirCartoes(sel, tipo);
+    };
+  });
+};
+function cartaoHtml(c, tipo) {
+  var nome = c.nome_social || c.nome;
+  return '<div class="cartao"><div class="cab">' + (tipo === 'MONITOR' ? 'CRACHÁ DE MONITOR(A)' : 'CARTEIRINHA DO PARTICIPANTE') + '</div><div class="corpo"><div class="txt"><div class="proj">' + esc(cfg('projeto') || 'Projeto Vida em Movimento') + '</div>' +
+    '<div class="nome">' + esc(nome) + '</div><div class="info">' + esc(c.id) + (c.turma ? ' · ' + esc(c.turma) : '') + '</div><div class="inst">' + esc(cfg('local') || '') + '</div><div class="via">Via ' + esc(c.via || 1) + '</div></div><div class="qr">' + qrSvg(c.token) + '</div></div></div>';
+}
+var CSS_CARTOES = '@page{size:A4;margin:9mm 10mm}*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+  '.folha{display:grid;grid-template-columns:85.6mm 85.6mm;grid-auto-rows:54mm;column-gap:6mm;row-gap:3mm;justify-content:center;page-break-after:always;break-after:page}.folha:last-child{page-break-after:auto;break-after:auto}' +
+  '.cartao{width:85.6mm;height:54mm;border:0.25mm dashed #9aa4ad;border-radius:3mm;overflow:hidden;display:flex;flex-direction:column;background:#fff}' +
+  '.cab{background:#0B4F6C;color:#fff;font-size:2.6mm;font-weight:700;letter-spacing:.3mm;padding:1.6mm 3mm}.corpo{flex:1;display:flex;padding:2mm 2.5mm 2mm 3mm;gap:2mm}' +
+  '.txt{flex:1;min-width:0;display:flex;flex-direction:column}.proj{font-size:2.5mm;color:#F28C28;font-weight:700}.nome{font-size:4.1mm;font-weight:700;line-height:1.15;margin-top:1.5mm;color:#111;overflow:hidden;max-height:14.5mm}' +
+  '.info{font-size:2.8mm;color:#333;margin-top:1.2mm}.inst{font-size:2.3mm;color:#555;margin-top:auto}.via{font-size:2.2mm;color:#777}.qr{width:33mm;height:33mm;flex:0 0 33mm;align-self:center}.qr svg{width:100%;height:100%}' +
+  '.tela{padding:12px;font-family:system-ui,sans-serif}@media print{.tela{display:none}}';
+function imprimirCartoes(lst, tipo) {
+  var folhas = [];
+  for (var i = 0; i < lst.length; i += 10) folhas.push('<div class="folha">' + lst.slice(i, i + 10).map(function (c) { return cartaoHtml(c, tipo); }).join('') + '</div>');
+  var corpo = '<div class="tela"><b>' + lst.length + ' cartão(ões) em ' + folhas.length + ' folha(s).</b> Use “Salvar como PDF” ou imprima em escala 100%. <button onclick="window.print()">Imprimir</button></div>' + folhas.join('');
+  var w = null;
+  try { w = window.open('', '_blank'); } catch (e) { w = null; }
+  if (w && w.document) {
+    w.document.open(); w.document.write('<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><title>' + (tipo === 'MONITOR' ? 'Crachás' : 'Carteirinhas') + ' — SIG-VEM</title><style>' + CSS_CARTOES + '</style></head><body>' + corpo + '<script>setTimeout(function(){window.print()},400)<\/script></body></html>'); w.document.close();
+  } else {
+    var area = $('#impressao'); area.innerHTML = '<style>' + CSS_CARTOES + '</style>' + folhas.join('');
+    setTimeout(function () { window.print(); setTimeout(function () { area.innerHTML = ''; }, 1000); }, 200);
+  }
+}
+
+/* =====================================================================
+   LISTA DE ESPERA (ordem cronológica de solicitação; sem priorização clínica automática)
+   ===================================================================== */
+PAGINAS.espera = function (a, q) {
+  return Promise.all([call('esperaResumo'), call('listar', { tabela: 'LISTA_ESPERA', ordenar: 'data_solicitacao', filtros: q.sit ? { situacao: q.sit } : {} })]).then(function (r) {
+    var rs = r[0], l = r[1].rows;
+    var m = view('<div class="acoes" style="justify-content:space-between;margin-top:0"><h1 style="margin:0">Lista de espera</h1><a class="btn" href="#/t/LISTA_ESPERA/novo?volta=%23%2Fespera">+ Incluir pessoa</a></div>' +
+      '<div class="tiles">' + tile(rs.aguardando, 'Aguardando') + tile(rs.esperaMediaDias, 'Espera média (dias)') + tile(rs.esperaMaxDias, 'Maior espera (dias)') + tile(rs.convocacoesPendentes, 'Convocações pendentes') + tile(rs.semResposta, 'Sem resposta') + tile(rs.ingressaram, 'Ingressaram') + '</div>' +
+      '<div class="card"><h3>Vagas nas turmas ativas</h3>' + tabela(rs.turmas, [{ k: 'nome', t: 'Turma' }, { k: 'ocupacao', t: 'Vinculados', num: 1 }, { t: 'Capacidade', num: 1, f: function (t) { return t.capacidade ? esc(t.capacidade) : '<span class="mut">não informada</span>'; } }, { t: 'Vagas', num: 1, f: function (t) { return t.vagas === null ? '—' : esc(t.vagas); } }, { k: 'lista_espera', t: 'Interessados', num: 1 }], { vazio: 'Nenhuma turma ativa.' }) + '</div>' +
+      '<div class="filtros"><label class="campo"><span>Situação</span><select id="leS">' + opts(lista('situacao_espera'), q.sit || '', 'Todas') + '</select></label></div>' +
+      tabela(l, [{ t: 'Solicitação', f: function (e) { return dBr(e.data_solicitacao); } }, { t: 'Nome', f: function (e) { return '<b>' + esc(e.nome) + '</b>'; } }, { k: 'telefone', t: 'Telefone' }, { t: 'Turma de interesse', f: function (e) { return esc(turmaNome(e.turma_interesse)); } }, { k: 'disponibilidade', t: 'Disponibilidade' },
+        { t: 'Situação', f: function (e) { return badgeSit(e.situacao); } }, { t: 'Último contato', f: function (e) { return dBr(e.ultimo_contato); } },
+        { t: '', f: function (e) { return e.id_paciente_gerado ? '<a href="#/paciente/' + esc(e.id_paciente_gerado) + '">' + esc(e.id_paciente_gerado) + '</a>' : '<button class="btn peq sec" data-ct="' + esc(e.id_espera) + '">Contato</button> <button class="btn peq" data-in="' + esc(e.id_espera) + '">Ingressar</button>'; } }], { click: 1, vazio: 'Ninguém na lista de espera.' }) +
+      '<p class="peq mut">A lista é exibida pela ordem de solicitação. Não há priorização clínica automática: a decisão de convocação é do professor responsável.</p>');
+    bindTabela(m, l, { click: function (e) { go('#/t/LISTA_ESPERA/' + e.id_espera + '?volta=%23%2Fespera'); } });
+    $('#leS').onchange = function () { go('#/espera' + ($('#leS').value ? '?sit=' + encodeURIComponent($('#leS').value) : '')); };
+    on(m, '[data-ct]', 'click', function (e, b) {
+      modal('Registrar contato', '<div class="form"><label class="campo"><span>Nova situação</span><select id="ctS">' + opts(lista('situacao_espera').filter(function (s) { return s !== 'Ingressou'; }), '', 'Manter') + '</select></label><label class="campo wide"><span>Descrição do contato <span class="req">*</span></span><textarea id="ctT" placeholder="Ex.: ligação; aceitou vaga na turma 14h"></textarea></label></div>',
+        [{ t: 'Cancelar', cls: 'sec' }, { t: 'Registrar', fn: function (cx) { return call('esperaContato', { id_espera: b.getAttribute('data-ct'), texto: $('#ctT', cx).value, situacao: $('#ctS', cx).value }).then(function () { toast('Contato registrado.', 'ok'); rotear(); }); } }]);
+    });
+    on(m, '[data-in]', 'click', function (e, b) { ingressarEspera(b.getAttribute('data-in'), false); });
+  });
+};
+function ingressarEspera(id, dup, turma, data) {
+  var exec = function (t, d, cd) {
+    return call('esperaIngressar', { id_espera: id, id_turma: t, data: d, confirmarDuplicidade: cd }).then(function (r) {
+      if (r.duplicidade) {
+        modal('Possível cadastro duplicado', '<ul>' + r.duplicidade.map(function (x) { return '<li><a href="#/paciente/' + esc(x.id_paciente) + '">' + esc(x.id_paciente + ' — ' + x.nome) + '</a> (' + esc(x.situacao) + ')</li>'; }).join('') + '</ul><p>Se for a mesma pessoa, reative o cadastro existente em vez de criar outro.</p>',
+          [{ t: 'Voltar', cls: 'sec' }, { t: 'Pessoas diferentes — continuar', fn: function () { return exec(t, d, true); } }]);
+        return false;
+      }
+      toast('Ingresso registrado: ' + r.id_paciente + '. QR gerado.', 'ok'); go('#/paciente/' + r.id_paciente + '?aba=qr');
+    });
+  };
+  modal('Ingresso na turma', '<p class="peq mut">Cria o cadastro do paciente com os dados já registrados na lista de espera (nome, telefone e observações) e gera o QR.</p><div class="form"><label class="campo"><span>Turma</span><select id="igT">' + opts((refs('TURMAS') || []).filter(function (t) { return t.situacao === 'Ativa'; }), '', '—') + '</select></label><label class="campo"><span>Data de ingresso</span><input type="date" id="igD" value="' + hoje() + '"></label></div>',
+    [{ t: 'Cancelar', cls: 'sec' }, { t: 'Confirmar ingresso', fn: function (cx) { return exec($('#igT', cx).value, $('#igD', cx).value, false); } }]);
+}
+
+/* =====================================================================
+   EVOLUÇÕES
+   ===================================================================== */
+PAGINAS.evolucoes = function (a, q) {
+  var m = view('<div class="acoes" style="justify-content:space-between;margin-top:0"><h1 style="margin:0">Evoluções</h1><a class="btn" href="#/evolucao/nova">+ Nova evolução</a></div>' +
+    '<div class="filtros"><label class="campo"><span>Situação</span><select id="evS">' + opts(lista('status_evolucao'), q.status || '', 'Todas') + '</select></label><label class="campo"><span>Turma</span><select id="evT">' + opts(refs('TURMAS') || [], '', 'Todas') + '</select></label><label class="campo"><span>Data</span><input type="date" id="evD"></label>' +
+    (perfil() === 'MONITOR' ? '<label class="campo"><span>Autoria</span><select id="evM">' + opts([{ id: '1', label: 'Somente as minhas' }], q.minhas ? '1' : '', 'Todas das minhas turmas') + '</select></label>' : '') + '</div>' +
+    (eAdmin() ? '<div class="acoes"><button class="btn" id="evVal">✓ Validar selecionadas</button><button class="btn sec" id="evDev">Devolver selecionadas para ajuste</button><button class="btn sec" id="evDoc">📄 Documento da sessão (data + turma)</button></div>' : '') + '<div id="evTab"></div>');
+  var rows = [];
+  var ld = function () {
+    var f = {}; if ($('#evS').value) f.status = $('#evS').value; if ($('#evT').value) f.id_turma = $('#evT').value; if ($('#evD').value) f.data = $('#evD').value;
+    if ($('#evM') && $('#evM').value) f.registrado_por = S.user.login;
+    call('listar', { tabela: 'EVOLUCOES', filtros: f, ordenar: 'data', desc: true }).then(function (r) {
+      rows = r.rows;
+      $('#evTab').innerHTML = tabela(rows, [{ t: 'Data', f: function (e) { return dBr(e.data); } }, { t: 'Paciente', f: function (e) { return '<b>' + esc(refLabel('PACIENTES', e.id_paciente)) + '</b>'; } }, { t: 'Turma', f: function (e) { return esc(turmaNome(e.id_turma)); } }, { k: 'academico_responsavel', t: 'Acadêmico(a)' }, { t: 'Situação', f: function (e) { return badgeSit(e.status); } }], { click: 1, check: eAdmin(), vazio: 'Nenhuma evolução encontrada.' });
+      bindTabela($('#evTab'), rows, { click: function (e) { go('#/evolucao/' + e.id_evolucao + '?volta=' + encodeURIComponent(location.hash)); } });
+    }).catch(falha);
+  };
+  ['#evS', '#evT', '#evD', '#evM'].forEach(function (s) { if ($(s)) $(s).onchange = ld; }); ld();
+  if (eAdmin()) {
+    $('#evVal').onclick = function () { var s = selecionados($('#evTab'), rows).filter(function (e) { return e.status === 'Aguardando validação'; }); if (!s.length) return toast('Selecione evoluções “Aguardando validação”.', 'av'); call('evolucaoValidar', { ids: s.map(function (e) { return e.id_evolucao; }), decisao: 'Validar' }).then(function (r) { toast(r.processadas + ' evolução(ões) validada(s).', 'ok'); ld(); }).catch(falha); };
+    $('#evDev').onclick = function () { var s = selecionados($('#evTab'), rows).filter(function (e) { return e.status !== 'Validada'; }); if (!s.length) return toast('Selecione evoluções não validadas.', 'av'); pedirTexto('Devolver para ajuste', 'Parecer do professor', true).then(function (p) { if (p) call('evolucaoValidar', { ids: s.map(function (e) { return e.id_evolucao; }), decisao: 'Devolver', parecer: p }).then(function (r) { toast(r.processadas + ' devolvida(s).', 'ok'); ld(); }).catch(falha); }); };
+    $('#evDoc').onclick = function () {
+      modal('Documento de evoluções da sessão', '<p class="peq mut">Gera um documento com cada paciente em página própria, em ordem alfabética (Arial 12, A4).</p><div class="form"><label class="campo"><span>Data</span><input type="date" id="edD" value="' + ($('#evD').value || hoje()) + '"></label><label class="campo"><span>Turma</span><select id="edT">' + opts(refs('TURMAS') || [], $('#evT').value, '—') + '</select></label><label class="campo"><span>Incluir</span><select id="edV">' + opts([{ id: '', label: 'Todas as evoluções' }, { id: '1', label: 'Somente validadas' }], '') + '</select></label></div>',
+        [{ t: 'Cancelar', cls: 'sec' }, { t: 'Gerar', fn: function (cx) { gerarDoc('docEvolucoesSessao', { data: $('#edD', cx).value, id_turma: $('#edT', cx).value, somenteValidadas: !!$('#edV', cx).value }); } }]);
+    };
+  }
+};
+PAGINAS.evolucao = function (a, q) {
+  var mt = S.meta.tabelas.EVOLUCOES, fs = mt.fields, volta = q.volta || '#/evolucoes';
+  var nova = a[0] === 'nova';
+  var obter = nova ? Promise.resolve(null) : call('obter', { tabela: 'EVOLUCOES', id: a[0] });
+  var sessao = nova && q.id_sessao ? call('obter', { tabela: 'SESSOES', id: q.id_sessao }).catch(function () { return null; }) : Promise.resolve(null);
+  return Promise.all([obter, sessao]).then(function (r) {
+    var e = r[0] || { id_paciente: q.id_paciente || '', id_sessao: q.id_sessao || '', data: r[1] ? r[1].data : hoje(), id_turma: r[1] ? r[1].id_turma : '', academico_responsavel: perfil() === 'MONITOR' ? S.user.nome : '', professor_supervisor: cfg('professor') };
+    var bloqueada = e.status === 'Validada' || (perfil() === 'MONITOR' && e.registrado_por && e.registrado_por !== S.user.login);
+    var editaveis = fs.filter(function (f) { return !f.ro && !(perfil() === 'MONITOR' && f.k === 'parecer_professor'); });
+    var h = '<p class="peq"><a href="' + esc(volta) + '">← Voltar</a></p><div class="acoes" style="justify-content:space-between;margin:0"><h1 style="margin:0">' + (nova ? 'Nova evolução' : 'Evolução ' + esc(e.id_evolucao)) + '</h1>' + badgeSit(e.status || 'Rascunho') + '</div>';
+    if (e.parecer_professor) h += '<div class="aviso av"><b>Parecer do professor:</b><br>' + esc(e.parecer_professor).replace(/\n/g, '<br>') + '</div>';
+    if (!bloqueada && S.meta.modelosEvolucao && S.meta.modelosEvolucao.length) h += '<div class="filtros"><label class="campo"><span>Inserir modelo de texto (em “Intervenções”)</span><select id="evMod">' + opts(S.meta.modelosEvolucao.map(function (m, i) { return { id: String(i), label: m.titulo }; }), '', '—') + '</select></label></div>';
+    h += '<div class="card">' + formHtml(bloqueada ? fs : fs, e, { ro: bloqueada, novo: nova, ocultar: perfil() === 'MONITOR' ? ['parecer_professor'] : [] }) + '</div>';
+    if (!bloqueada) h += '<div class="acoes"><button class="btn sec" id="evSal">Salvar rascunho</button><button class="btn" id="evEnv">Salvar e enviar para validação</button></div>';
+    if (eAdmin() && e.status === 'Aguardando validação') h += '<div class="acoes"><button class="btn" id="evOk">✓ Validar</button><button class="btn perigo" id="evVolta">Devolver para ajuste</button></div>';
+    if (bloqueada && e.status === 'Validada') h += '<p class="peq mut">Evolução validada: não pode ser alterada.</p>';
+    var m = view(h);
+    // nova evolução: preenche a turma com a turma atual do paciente (se o campo estiver vazio)
+    var selPac = $('[name="id_paciente"]', m), selTur = $('[name="id_turma"]', m);
+    var turmaDoPaciente = function () {
+      if (!selPac || !selTur || selTur.value || !selPac.value) return;
+      call('pacienteObter', { id: selPac.value }).then(function (pc) { if (pc && pc.turma_atual && !selTur.value) selTur.value = pc.turma_atual; }).catch(function () {});
+    };
+    if (nova && !bloqueada) { turmaDoPaciente(); if (selPac) selPac.addEventListener('change', function () { if (selTur) selTur.value = ''; turmaDoPaciente(); }); }
+    if ($('#evMod')) $('#evMod').onchange = function () { var i = this.value; if (i === '') return; var t = $('[name="intervencoes"]', m); if (t) t.value = (t.value ? t.value + '\n' : '') + S.meta.modelosEvolucao[+i].texto; this.value = ''; };
+    var salvar = function () {
+      var reg = lerForm(m, editaveis); if (!nova) reg.id_evolucao = e.id_evolucao;
+      return call('salvar', { tabela: 'EVOLUCOES', registro: reg });
+    };
+    if ($('#evSal')) $('#evSal').onclick = function () { salvar().then(function (x) { toast('Evolução salva.', 'ok'); if (nova) go('#/evolucao/' + x.id_evolucao + '?volta=' + encodeURIComponent(volta)); }).catch(falha); };
+    if ($('#evEnv')) $('#evEnv').onclick = function () { salvar().then(function (x) { return call('evolucaoEnviar', { id_evolucao: x.id_evolucao }); }).then(function () { toast('Enviada para validação.', 'ok'); go(volta); }).catch(falha); };
+    if ($('#evOk')) $('#evOk').onclick = function () { call('evolucaoValidar', { id_evolucao: e.id_evolucao, decisao: 'Validar' }).then(function () { toast('Evolução validada.', 'ok'); go(volta); }).catch(falha); };
+    if ($('#evVolta')) $('#evVolta').onclick = function () { pedirTexto('Devolver para ajuste', 'Parecer', true).then(function (p) { if (p) call('evolucaoValidar', { id_evolucao: e.id_evolucao, decisao: 'Devolver', parecer: p }).then(function () { toast('Devolvida.', 'ok'); go(volta); }).catch(falha); }); };
+  });
+};
+
+/* =====================================================================
+   TELAS GENÉRICAS (#/t/TABELA, #/t/TABELA/ID, #/t/TABELA/novo?campo=valor)
+   ===================================================================== */
+function colunasPadrao(t) {
+  var mt = S.meta.tabelas[t], fs = mt.fields;
+  var esc1 = fs.filter(function (f) { return f.type !== 'longtext' && !f.hide; });
+  var pri = [mt.idField, mt.labelField].filter(Boolean);
+  var resto = esc1.filter(function (f) { return pri.indexOf(f.k) < 0 && ['registrado_por', 'registrado_em', 'origem_registro', 'criado_em', 'atualizado_em'].indexOf(f.k) < 0; });
+  var esc2 = esc1.filter(function (f) { return pri.indexOf(f.k) >= 0; }).concat(resto.filter(function (f) { return f.req; }), resto.filter(function (f) { return !f.req; })).slice(0, 7);
+  return esc2.map(function (f) { return { k: f.k, t: f.label, f: function (r) { var v = r[f.k]; if (f.type === 'select' && /situacao|status|decisao|prioridade/.test(f.k)) return badgeSit(v); return esc(fmtCampo(f, v)); } }; });
+}
+var EXTRAS = {
+  PLANEJAMENTO: function (r) {
+    return [{ t: 'Duplicar planejamento', fn: function () {
+      modal('Duplicar planejamento', '<p class="peq mut">Copia tema, objetivos, exercícios, estratégias e materiais. Não copia execução nem observações.</p><div class="form"><label class="campo"><span>Nova data</span><input type="date" id="dpD"></label><label class="campo"><span>Turma</span><select id="dpT">' + opts(refs('TURMAS') || [], r.id_turma, '—') + '</select></label></div>',
+        [{ t: 'Cancelar', cls: 'sec' }, { t: 'Duplicar', fn: function (cx) { return call('planoDuplicar', { id_plano: r.id_plano, data: $('#dpD', cx).value, id_turma: $('#dpT', cx).value }).then(function (x) { toast('Planejamento duplicado.', 'ok'); go('#/t/PLANEJAMENTO/' + x.id_plano); }); } }]);
+    } }];
+  },
+  MATERIAIS: function (r) {
+    return eAdmin() ? [{ t: 'Movimentar estoque', fn: function () {
+      modal('Movimentar estoque — ' + r.nome, '<div class="form"><label class="campo"><span>Quantidade (+ entrada / − saída)</span><input id="mmQ" inputmode="numeric"></label><label class="campo wide"><span>Motivo</span><input id="mmM"></label></div>',
+        [{ t: 'Cancelar', cls: 'sec' }, { t: 'Registrar', fn: function (cx) { return call('materialMovimentar', { id_material: r.id_material, quantidade: $('#mmQ', cx).value, motivo: $('#mmM', cx).value }).then(function () { toast('Estoque atualizado.', 'ok'); rotear(); }); } }]);
+    } }] : [];
+  },
+  LISTA_ESPERA: function (r) { return r.id_paciente_gerado ? [] : [{ t: 'Ingressar em turma', fn: function () { ingressarEspera(r.id_espera); } }]; },
+  REVISAO_CADASTRAL: function (r) { return [r.id_a ? { t: 'Abrir ' + r.id_a, href: '#/paciente/' + r.id_a } : null, r.id_b ? { t: 'Abrir ' + r.id_b, href: '#/paciente/' + r.id_b } : null].filter(Boolean); }
+};
+PAGINAS.t = function (a, q) {
+  var t = a[0], mt = S.meta.tabelas[t];
+  if (!mt) return view('<div class="aviso er">Sem permissão para esta tabela.</div>');
+  if (a[1]) return formGenerico(t, a[1], q);
+  var cols = colunasPadrao(t);
+  var m = view('<div class="acoes" style="justify-content:space-between;margin-top:0"><h1 style="margin:0">' + esc(mt.title) + '</h1>' + (mt.podeGravar ? '<a class="btn" href="#/t/' + t + '/novo">+ Novo registro</a>' : '') + '</div>' +
+    (mt.desc ? '<p class="mut peq">' + esc(mt.desc) + '</p>' : '') + '<div class="filtros"><label class="campo" style="flex:3 1 260px"><span>Buscar</span><input id="tgB" value="' + esc(q.texto || '') + '"></label></div><div id="tgTab"></div>');
+  var tb = null;
+  var ld = function () {
+    var f = {}; Object.keys(q).forEach(function (k) { if (k !== 'texto' && k !== 'volta') f[k] = q[k]; });
+    call('listar', { tabela: t, texto: $('#tgB').value.trim(), filtros: f }).then(function (r) {
+      $('#tgTab').innerHTML = '<p class="peq mut">' + r.total + ' registro(s)' + (r.total > r.rows.length ? ', exibindo ' + r.rows.length : '') + '.</p>' + tabela(r.rows, cols, { click: 1 });
+      bindTabela($('#tgTab'), r.rows, { click: function (x) { go('#/t/' + t + '/' + encodeURIComponent(x[mt.idField]) + '?volta=' + encodeURIComponent(location.hash)); } });
+    }).catch(falha);
+  };
+  $('#tgB').addEventListener('input', function () { clearTimeout(tb); tb = setTimeout(ld, 300); }); ld();
+};
+function formGenerico(t, id, q) {
+  var mt = S.meta.tabelas[t], novo = id === 'novo', volta = q.volta || '#/t/' + t;
+  var p = novo ? Promise.resolve(null) : call('obter', { tabela: t, id: id });
+  return p.then(function (r) {
+    var rec = r || {};
+    if (novo) Object.keys(q).forEach(function (k) { if (k !== 'volta') rec[k] = q[k]; });
+    var fixos = novo ? Object.keys(q).filter(function (k) { return k !== 'volta' && mt.fields.some(function (f) { return f.k === k; }); }) : [];
+    var podeEditar = mt.podeGravar && !(t === 'SESSOES' && ['Realizada', 'Cancelada'].indexOf(rec.situacao) >= 0);
+    var h = '<p class="peq"><a href="' + esc(volta) + '">← Voltar</a></p><h1>' + esc(mt.title) + (novo ? ' — novo registro' : ' — ' + esc(rec[mt.labelField] ? fmtCampo(mt.fields.filter(function (f) { return f.k === mt.labelField; })[0] || {}, rec[mt.labelField]) : id)) + '</h1>' +
+      '<div class="card">' + formHtml(mt.fields, rec, { ro: !podeEditar, novo: novo, idEditavel: novo && (t === 'CONFIG' || t === 'SEMESTRES'), fixos: fixos }) + '</div>';
+    var ex = !novo && EXTRAS[t] ? EXTRAS[t](rec) : [];
+    h += '<div class="acoes">' + (podeEditar ? '<button class="btn" id="tgSalvar">Salvar</button>' : '') + ex.map(function (x, i) { return x.href ? '<a class="btn sec" href="' + esc(x.href) + '">' + esc(x.t) + '</a>' : '<button class="btn sec" data-ex="' + i + '">' + esc(x.t) + '</button>'; }).join('') + '</div>' +
+      '<p class="peq mut">Registros não são excluídos pelo aplicativo; para desativar, altere a situação. Todas as alterações ficam na auditoria.</p>';
+    var m = view(h);
+    on(m, '[data-ex]', 'click', function (e, b) { ex[+b.getAttribute('data-ex')].fn(); });
+    if ($('#tgSalvar')) $('#tgSalvar').onclick = function () {
+      var campos = mt.fields.filter(function (f) { return !f.ro || (novo && f.type === 'id' && (t === 'CONFIG' || t === 'SEMESTRES')); });
+      var reg = lerForm(m, campos);
+      fixos.forEach(function (k) { reg[k] = rec[k]; });
+      if (!novo) reg[mt.idField] = rec[mt.idField];
+      call('salvar', { tabela: t, registro: reg }).then(function () { toast('Registro salvo.', 'ok'); go(volta); }).catch(falha);
+    };
+  });
+}
+
+/* =====================================================================
+   DASHBOARD (indicadores e gráficos)
+   ===================================================================== */
+var COR = { s1: '#257de0', s2: '#f47230', s3: '#00b894', bom: '#0aac23', atencao: '#fbb315', critico: '#dc3c3d', neutro: '#9c9c9c',
+  seq: ['#84b9f3', '#519ced', '#257de0', '#1b64be', '#0f4a96'], grade: '#e7e7e7', eixo: '#c2c2c2', tx2: '#666666' };
+var GRAFS = [];
+function gCard(id, titulo, sub, labels, series, o) {
+  o = o || {};
+  var vazio = !labels.length || series.every(function (s) { return s.dados.every(function (v) { return !v; }); });
+  GRAFS.push({ id: id, titulo: titulo, labels: labels, series: series, o: o, vazio: vazio });
+  return '<div class="gcard"><h3>' + esc(titulo) + '</h3>' + (sub ? '<div class="sub">' + esc(sub) + '</div>' : '') +
+    (vazio ? '<div class="vazio" style="height:200px;display:flex;align-items:center;justify-content:center">Dados insuficientes para este gráfico no período/filtro selecionado.</div>'
+      : '<div class="cv"><canvas id="' + id + '" role="img" aria-label="' + esc(titulo) + '"></canvas></div><div class="tb oculto" id="' + id + '_t"></div><div class="rod"><button data-tab="' + id + '">Ver tabela</button></div>') + '</div>';
+}
+function desenharGraficos(root) {
+  if (!window.Chart) { $$('.cv', root).forEach(function (c) { c.innerHTML = '<div class="aviso er">Biblioteca de gráficos não carregada.</div>'; }); return; }
+  Chart.defaults.font.family = 'system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif'; Chart.defaults.color = COR.tx2;
+  GRAFS.forEach(function (g) {
+    if (g.vazio) return;
+    var cv = document.getElementById(g.id); if (!cv) return;
+    var o = g.o, tipo = o.tipo || 'bar', horiz = !!o.horizontal, multi = g.series.length > 1;
+    var ds = g.series.map(function (s) {
+      var base = { label: s.nome, data: s.dados };
+      if (tipo === 'line') return Object.assign(base, { borderColor: s.cor, backgroundColor: s.cor, borderWidth: 2, pointRadius: 4, pointHoverRadius: 6, pointBorderColor: '#fff', pointBorderWidth: 2, tension: 0, spanGaps: false });
+      return Object.assign(base, { backgroundColor: s.cores || s.cor, borderRadius: 4, borderSkipped: 'start', maxBarThickness: 34, categoryPercentage: .72, barPercentage: .9, borderColor: '#fff', borderWidth: o.empilhado ? { top: 2 } : 0 });
+    });
+    var eixoV = { beginAtZero: true, grid: { color: COR.grade }, border: { color: COR.eixo }, ticks: { precision: 0, callback: o.pct ? function (v) { return v + '%'; } : undefined }, stacked: !!o.empilhado };
+    if (o.pct) eixoV.max = 100;
+    var eixoC = { grid: { display: false }, border: { color: COR.eixo }, stacked: !!o.empilhado, ticks: { autoSkip: true, maxRotation: 0 } };
+    var ch = new Chart(cv, { type: tipo, data: { labels: g.labels, datasets: ds }, options: {
+      responsive: true, maintainAspectRatio: false, indexAxis: horiz ? 'y' : 'x', animation: false,
+      interaction: { mode: 'index', intersect: tipo !== 'line' && !multi ? true : false, axis: horiz ? 'y' : 'x' },
+      plugins: { legend: { display: multi, position: 'top', align: 'start', labels: { boxWidth: 12, boxHeight: 12, usePointStyle: tipo === 'line' } },
+        tooltip: { callbacks: { label: function (c) { var v = c.parsed[horiz ? 'x' : 'y']; return (multi ? c.dataset.label + ': ' : '') + (v === null ? '—' : v.toLocaleString('pt-BR') + (o.pct ? '%' : '') + (o.unidade ? ' ' + o.unidade : '')); } } } },
+      scales: horiz ? { x: eixoV, y: eixoC } : { x: eixoC, y: eixoV } } });
+    S.charts.push(ch);
+  });
+  on(root, '[data-tab]', 'click', function (e, b) {
+    var id = b.getAttribute('data-tab'), g = GRAFS.filter(function (x) { return x.id === id; })[0], t = document.getElementById(id + '_t'), cv = document.getElementById(id).parentNode;
+    var mostrar = t.classList.contains('oculto');
+    if (mostrar) t.innerHTML = tabela(g.labels.map(function (l, i) { var r = { l: l }; g.series.forEach(function (s, j) { r['s' + j] = s.dados[i]; }); return r; }),
+      [{ k: 'l', t: 'Categoria' }].concat(g.series.map(function (s, j) { return { t: s.nome, num: 1, f: function (r) { return r['s' + j] === null ? '—' : esc(Number(r['s' + j]).toLocaleString('pt-BR') + (g.o.pct ? '%' : '')); } }; })));
+    t.classList.toggle('oculto', !mostrar); cv.classList.toggle('oculto', mostrar); b.textContent = mostrar ? 'Ver gráfico' : 'Ver tabela';
+  });
+}
+function objLista(o, ordem) { var k = ordem ? ordem.filter(function (x) { return x in o; }).concat(Object.keys(o).filter(function (x) { return ordem.indexOf(x) < 0; })) : Object.keys(o).sort(function (a, b) { return o[b] - o[a]; }); return { labels: k, dados: k.map(function (x) { return o[x]; }) }; }
+function rotMes(k) { var m = String(k).match(/^(\d{4})-(\d{2})$/); return m ? ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'][+m[2] - 1] + '/' + m[1].substring(2) : k; }
+PAGINAS.dashboard = function (a, q) {
+  var anoAtual = new Date().getFullYear(), anos = []; for (var y = anoAtual; y >= 2024; y--) anos.push(String(y));
+  var meses = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'].map(function (m, i) { return { id: String(i + 1), label: m }; });
+  var m = view('<h1>Dashboard</h1><div class="card"><div class="filtros" style="margin:0">' +
+    '<label class="campo"><span>Ano</span><select id="dbAno">' + opts(anos, q.ano || '', 'Todos') + '</select></label>' +
+    '<label class="campo"><span>Semestre</span><select id="dbSem">' + opts(refs('SEMESTRES') || [], q.id_semestre === undefined ? '' : q.id_semestre, 'Todos') + '</select></label>' +
+    '<label class="campo"><span>Mês</span><select id="dbMes">' + opts(meses, q.mes || '', 'Todos') + '</select></label>' +
+    '<label class="campo"><span>Turma</span><select id="dbTur">' + opts(refs('TURMAS') || [], q.id_turma || '', 'Todas') + '</select></label>' +
+    '<label class="campo"><span>De</span><input type="date" id="dbIni" value="' + esc(q.dataIni || '') + '"></label><label class="campo"><span>Até</span><input type="date" id="dbFim" value="' + esc(q.dataFim || '') + '"></label>' +
+    '<label class="campo"><span>Atividade</span><select id="dbTipo">' + opts(lista('tipo_atividade'), q.tipo_atividade || '', 'Todas') + '</select></label>' +
+    '<label class="campo"><span>Situação do paciente</span><select id="dbSit">' + opts(lista('situacao_paciente'), q.situacao || '', 'Todas') + '</select></label>' +
+    '</div><div class="acoes" style="margin-bottom:0"><button class="btn" id="dbAplicar">Aplicar filtros</button><button class="btn sec" id="dbLimpar">Limpar</button></div></div><div id="dbC"><div class="vazio">Calculando indicadores…</div></div>');
+  var filtros = function () { return { ano: $('#dbAno').value, id_semestre: $('#dbSem').value, mes: $('#dbMes').value, id_turma: $('#dbTur').value, dataIni: $('#dbIni').value, dataFim: $('#dbFim').value, tipo_atividade: $('#dbTipo').value, situacao: $('#dbSit').value }; };
+  $('#dbAplicar').onclick = function () { var f = filtros(); go('#/dashboard?' + Object.keys(f).filter(function (k) { return f[k]; }).map(function (k) { return k + '=' + encodeURIComponent(f[k]); }).join('&')); };
+  $('#dbLimpar').onclick = function () { go('#/dashboard'); };
+  return call('dashboard', filtros()).then(function (d) { desenharDashboard($('#dbC'), d); });
+};
+function desenharDashboard(c, d) {
+  GRAFS = [];
+  var g = d.geral, f = d.frequencia, ac = d.academico, cl = d.clinico, al = d.alcance;
+  var h = (!d.suficiente ? '<div class="aviso in">Ainda não há sessões encerradas no SIG-VEM para o filtro escolhido: taxas de frequência não são calculadas (aparecem como “dados insuficientes”). O histórico da planilha anterior aparece no final, separado.</div>' : '') +
+    '<h2>Visão geral</h2><div class="tiles">' + tile(g.cadastrados, 'Pacientes cadastrados') + tile(g.ativos, 'Pacientes ativos') + tile(g.unicosAtendidos, 'Pessoas únicas atendidas no período') + tile(g.participacoes, 'Participações (presenças)') +
+    tile(g.sessoesRealizadas, 'Sessões coletivas realizadas') + tile(f.taxaComparecimento === null ? null : pct(f.taxaComparecimento), 'Taxa de comparecimento') + tile(f.taxaAbsenteismo === null ? null : pct(f.taxaAbsenteismo), 'Absenteísmo') +
+    tile(f.mediaPorSessao, 'Média de participantes por sessão') + tile(g.atendimentosIndividuais, 'Atendimentos individuais (evoluções)') + tile(g.novos, 'Novos ingressos (cadastro no SIG-VEM)') + tile(g.listaEspera, 'Lista de espera') + tile(g.vagas, 'Vagas disponíveis') +
+    tile(g.monitoresAtivos, 'Monitores ativos') + tile(ac.horasValidadas, 'Horas de monitoria validadas') + tile(g.sessoesCanceladas, 'Sessões canceladas') + tile(al.pessoasUnicasTotal, 'Pessoas distintas (todo o histórico)') + '</div>' +
+    '<p class="peq mut">Pessoas únicas, participações, sessões coletivas e atendimentos individuais são indicadores diferentes: uma pessoa pode ter várias participações; uma sessão reúne várias pessoas. Taxas usam apenas sessões encerradas (denominador conhecido).</p>';
+  var pm = f.porMes, pt = f.porTurma;
+  h += '<h2>Frequência</h2><div class="graficos">' +
+    gCard('g1', 'Presenças e faltas por mês', 'Sessões encerradas no SIG-VEM', pm.map(function (x) { return rotMes(x.chave); }), [{ nome: 'Presenças', dados: pm.map(function (x) { return x.presencas; }), cor: COR.s1 }, { nome: 'Faltas', dados: pm.map(function (x) { return x.faltas; }), cor: COR.s2 }]) +
+    gCard('g2', 'Taxa de comparecimento por mês', 'Presenças ÷ (presenças + faltas)', pm.map(function (x) { return rotMes(x.chave); }), [{ nome: 'Comparecimento', dados: pm.map(function (x) { return x.taxa === null ? null : Math.round(x.taxa * 1000) / 10; }), cor: COR.s1 }], { tipo: 'line', pct: true }) +
+    gCard('g3', 'Presenças e faltas por turma', '', pt.map(function (x) { return x.chave; }), [{ nome: 'Presenças', dados: pt.map(function (x) { return x.presencas; }), cor: COR.s1 }, { nome: 'Faltas', dados: pt.map(function (x) { return x.faltas; }), cor: COR.s2 }]) +
+    gCard('g4', 'Taxa de comparecimento por turma', '', pt.map(function (x) { return x.chave; }), [{ nome: 'Comparecimento', dados: pt.map(function (x) { return x.taxa === null ? null : Math.round(x.taxa * 1000) / 10; }), cor: COR.s1 }], { horizontal: true, pct: true }) +
+    gCard('g5', 'Média de participantes por sessão, por mês', '', pm.map(function (x) { return rotMes(x.chave); }), [{ nome: 'Média por sessão', dados: pm.map(function (x) { return x.mediaPorSessao; }), cor: COR.s1 }], { tipo: 'line' }) +
+    gCard('g6', 'Presenças por semana', 'Semana ISO', f.porSemana.map(function (x) { return x.chave; }), [{ nome: 'Presenças', dados: f.porSemana.map(function (x) { return x.presencas; }), cor: COR.s1 }], { tipo: 'line' }) +
+    gCard('g7', 'Participações por semestre', '', f.porSemestre.map(function (x) { return x.chave; }), [{ nome: 'Presenças', dados: f.porSemestre.map(function (x) { return x.presencas; }), cor: COR.s1 }, { nome: 'Faltas', dados: f.porSemestre.map(function (x) { return x.faltas; }), cor: COR.s2 }]) +
+    (function () { var cls = ['BOA FREQUÊNCIA', 'ATENÇÃO', 'BAIXA FREQUÊNCIA'], cs = cls.map(function (k) { return f.classificacao[k] || 0; }); return gCard('g8', 'Classificação da frequência individual', 'Nº de participantes por faixa (parâmetros em Configurações)', ['Boa frequência', 'Atenção', 'Baixa frequência'], [{ nome: 'Participantes', dados: cs, cor: COR.s1, cores: [COR.bom, COR.atencao, COR.critico] }]); })() +
+    '</div>';
+  if (Array.isArray(f.faltasConsecutivas) && f.faltasConsecutivas.length) h += '<div class="card"><h3>Participantes com faltas consecutivas</h3>' + tabela(f.faltasConsecutivas, [{ t: 'Nome', f: function (x) { return '<a href="#/paciente/' + esc(x.id_paciente) + '">' + esc(x.nome) + '</a>'; } }, { k: 'faltas', t: 'Faltas seguidas', num: 1 }]) + '</div>';
+  else if (typeof f.faltasConsecutivas === 'number') h += '<p class="peq">Participantes com faltas consecutivas acima do limite: <b>' + f.faltasConsecutivas + '</b>.</p>';
+  var sit = objLista(g.porSituacao), sx = objLista(cl.sexo), fx = objLista(cl.faixaEtaria, ['Menos de 60', '60–69', '70–79', '80–89', '90 ou mais', 'Não informado']);
+  var cond = objLista(cl.condicoesPessoas), encS = objLista(cl.encaminhamentosPorServico), encT = objLista(cl.encaminhamentosPorSituacao);
+  h += '<h2>Perfil e dados clínico-funcionais</h2><div class="graficos">' +
+    gCard('g9', 'Pacientes por situação do cadastro', 'Todos os cadastros', sit.labels, [{ nome: 'Pacientes', dados: sit.dados, cor: COR.s1 }], { horizontal: true }) +
+    gCard('g10', 'Pacientes por sexo', 'Somente o que foi informado no cadastro', sx.labels, [{ nome: 'Pacientes', dados: sx.dados, cor: COR.s1 }], { horizontal: true }) +
+    gCard('g11', 'Pacientes por faixa etária', 'Calculada pela data de nascimento informada', fx.labels, [{ nome: 'Pacientes', dados: fx.dados, cor: COR.s1, cores: fx.labels.map(function (l, i) { return l === 'Não informado' ? COR.neutro : COR.seq[Math.min(i, 4)]; }) }]) +
+    gCard('g12', 'Condições de saúde registradas', 'Pessoas por categoria (uma pessoa pode ter mais de uma)', cond.labels, [{ nome: 'Pessoas', dados: cond.dados, cor: COR.s1 }], { horizontal: true }) +
+    gCard('g13', 'Avaliações e reavaliações', 'Registradas no período', ['Avaliações iniciais', 'Reavaliações'], [{ nome: 'Registros', dados: [cl.avaliacoes, cl.reavaliacoes], cor: COR.s1 }]) +
+    gCard('g14', 'Encaminhamentos por serviço', '', encS.labels, [{ nome: 'Encaminhamentos', dados: encS.dados, cor: COR.s1 }], { horizontal: true }) +
+    gCard('g15', 'Encaminhamentos por situação', '', encT.labels, [{ nome: 'Encaminhamentos', dados: encT.dados, cor: COR.s1 }], { horizontal: true }) +
+    '</div>';
+  if (cl.resultados.length) h += '<div class="card"><h3>Medidas funcionais registradas (médias)</h3>' + tabela(cl.resultados, [{ k: 'instrumento', t: 'Instrumento' }, { k: 'unidade', t: 'Unidade' }, { k: 'n_inicial', t: 'n inicial', num: 1 }, { t: 'Média inicial', num: 1, f: function (x) { return nd(x.media_inicial, num); } }, { k: 'n_reav', t: 'n reavaliação', num: 1 }, { t: 'Média reavaliação', num: 1, f: function (x) { return nd(x.media_reav, num); } }]) + '<p class="peq mut">Valores descritivos dos registros; não constituem análise estatística nem interpretação clínica. Grupos inicial e reavaliação podem ter pessoas diferentes.</p></div>';
+  var cm = ac.cargaPorMonitor, fase = objLista(ac.porFase, lista('fase_curso').concat(['Não informado'])), atv = objLista(ac.atividades);
+  h += '<h2>Acadêmico (monitores)</h2><div class="graficos">' +
+    gCard('g16', 'Horas por monitor(a)', 'Validadas e aguardando validação', cm.map(function (x) { return x.nome; }), [{ nome: 'Validadas', dados: cm.map(function (x) { return x.validadas_h; }), cor: COR.s1 }].concat(cm.length && cm[0].pendentes_h !== undefined ? [{ nome: 'Aguardando validação', dados: cm.map(function (x) { return x.pendentes_h; }), cor: COR.s2 }] : []), { horizontal: true, empilhado: true, unidade: 'h' }) +
+    gCard('g17', 'Monitores ativos por fase do curso', '', fase.labels, [{ nome: 'Monitores', dados: fase.dados, cor: COR.s1 }]) +
+    gCard('g18', 'Atividades validadas por tipo', 'Nº de registros validados', atv.labels, [{ nome: 'Registros', dados: atv.dados, cor: COR.s1 }], { horizontal: true }) +
+    '</div>';
+  var eh = al.evolucaoHistorica, esp = d.espera.porMes, hm = d.historicoMigrado;
+  h += '<h2>Alcance e demanda</h2><div class="tiles">' + tile(al.pessoasUnicasTotal, 'Pessoas distintas atendidas (todas as fontes)') + tile(al.recorrentes, 'Pessoas em mais de um semestre') + tile(al.atividadesEducativas, 'Atividades educativas realizadas') + tile(al.demandaEspera, 'Demanda reprimida (lista de espera)') + '</div><div class="graficos">' +
+    gCard('g19', 'Pessoas distintas por semestre', 'Inclui o histórico migrado da planilha anterior', eh.map(function (x) { return x.semestre; }), [{ nome: 'Pessoas', dados: eh.map(function (x) { return x.pessoas; }), cor: COR.s1 }]) +
+    gCard('g20', 'Solicitações na lista de espera por mês', '', esp.map(function (x) { return rotMes(x.chave); }), [{ nome: 'Solicitações', dados: esp.map(function (x) { return x.n; }), cor: COR.s1 }]) +
+    gCard('g21', 'Histórico da planilha anterior', 'Totais registrados por período (dados migrados, sem recálculo)', hm.map(function (x) { return x.rotulo; }), [{ nome: 'Presenças', dados: hm.map(function (x) { return x.presencas; }), cor: COR.s1 }, { nome: 'Faltas', dados: hm.map(function (x) { return x.faltas; }), cor: COR.s2 }, { nome: 'Justificadas', dados: hm.map(function (x) { return x.justificadas; }), cor: COR.s3 }]) +
+    '</div>';
+  if (eAdmin() && f.individual.length) h += '<h2>Frequência individual</h2>' + tabela(f.individual, [{ t: 'Nome', f: function (x) { return '<a href="#/paciente/' + esc(x.id_paciente) + '">' + esc(x.nome) + '</a>'; } }, { k: 'presencas', t: 'Presenças', num: 1 }, { k: 'faltas', t: 'Faltas', num: 1 }, { t: 'Frequência', num: 1, f: function (x) { return nd(x.taxa, pct); } }, { t: 'Classificação', f: function (x) { return x.classificacao ? '<span class="bdg ' + ({ 'BOA FREQUÊNCIA': 'ok', 'ATENÇÃO': 'av', 'BAIXA FREQUÊNCIA': 'er' }[x.classificacao]) + '">' + esc(x.classificacao) + '</span>' : ''; } }, { k: 'faltasConsecutivas', t: 'Faltas seguidas', num: 1 }]);
+  h += '<p class="peq mut">Atualizado em ' + dhBr(d.geradoEm) + '.</p>';
+  c.innerHTML = h;
+  desenharGraficos(c);
+}
+
+/* =====================================================================
+   RELATÓRIOS E DOCUMENTOS
+   ===================================================================== */
+function gerarDoc(acao, p) {
+  toast('Gerando documento… isso pode levar alguns segundos.', '', 4000);
+  return call(acao, p, { timeout: 180000 }).then(function (r) {
+    modal('Documento gerado', '<p>Código: <b>' + esc(r.codigo) + '</b></p><div class="acoes"><a class="btn" target="_blank" rel="noopener" href="' + esc(r.url) + '">Abrir no Google Docs</a><a class="btn sec" target="_blank" rel="noopener" href="' + esc(r.pdf) + '">Abrir PDF</a><a class="btn sec" target="_blank" rel="noopener" href="' + esc(r.docx) + '">Baixar DOCX</a></div><p class="peq mut">O arquivo foi salvo na pasta de documentos do projeto no Google Drive (acesso restrito). Revise antes de enviar.</p>');
+  }).catch(falha);
+}
+PAGINAS.relatorios = function () {
+  var h = '<h1>Relatórios e documentos</h1>';
+  if (eAdmin()) {
+    h += '<div class="card"><h2>Relatório institucional</h2><div class="form">' +
+      '<label class="campo"><span>Tipo de relatório</span><select id="rlFoco">' + opts([{ id: 'geral', label: 'Atividades (geral)' }, { id: 'frequencia', label: 'Frequência' }, { id: 'carga_horaria', label: 'Carga horária dos monitores' }, { id: 'produtividade', label: 'Produtividade assistencial' }, { id: 'alcance', label: 'Alcance social' }, { id: 'clinico', label: 'Clínico-funcional' }, { id: 'encaminhamentos', label: 'Encaminhamentos' }, { id: 'turma', label: 'Por turma' }, { id: 'participante', label: 'Individual do participante' }, { id: 'monitor', label: 'Individual do monitor' }], 'geral') + '</select></label>' +
+      '<label class="campo"><span>Periodicidade</span><select id="rlPer">' + opts([{ id: 'semanal', label: 'Semanal (últimos 7 dias)' }, { id: 'mensal', label: 'Mensal' }, { id: 'semestral', label: 'Semestral' }, { id: 'anual', label: 'Anual' }, { id: 'personalizado', label: 'Período personalizado' }], 'mensal') + '</select></label>' +
+      '<label class="campo"><span>Mês</span><input type="month" id="rlMes" value="' + hoje().substring(0, 7) + '"></label>' +
+      '<label class="campo"><span>Semestre</span><select id="rlSem">' + opts(refs('SEMESTRES') || [], cfg('semestre_atual')) + '</select></label>' +
+      '<label class="campo"><span>Ano</span><input id="rlAno" inputmode="numeric" value="' + hoje().substring(0, 4) + '"></label>' +
+      '<label class="campo"><span>De</span><input type="date" id="rlIni"></label><label class="campo"><span>Até</span><input type="date" id="rlFim"></label>' +
+      '<label class="campo"><span>Turma (opcional)</span><select id="rlTur">' + opts(refs('TURMAS') || [], '', 'Todas') + '</select></label>' +
+      '<label class="campo"><span>Paciente (relatório individual)</span><select id="rlPac">' + opts((refs('PACIENTES') || []).slice().sort(function (a, b) { return a.label.localeCompare(b.label, 'pt-BR'); }), '', '—') + '</select></label>' +
+      '<label class="campo"><span>Monitor (relatório individual)</span><select id="rlMon">' + opts(refs('MONITORES') || [], '', '—') + '</select></label></div>' +
+      '<div class="acoes"><button class="btn" id="rlGerar">📄 Gerar relatório (Google Docs + PDF)</button></div><p class="peq mut">O relatório traz capa, identificação, indicadores com comparação ao período anterior equivalente, gráficos e análise descritiva. Textos institucionais (apresentação, objetivos, importância) vêm de Configurações → Parâmetros.</p></div>';
+  }
+  h += '<div class="card"><h2>Documentos emitidos</h2><div id="rlDocs"><div class="vazio">Carregando…</div></div></div>' +
+    '<div class="card"><h2>Verificação de autenticidade</h2><p class="peq">Declarações e relatórios trazem um código no formato VEM-AAAA-XXXXXXXX. <a href="#/verificar">Verificar um código</a>.</p></div>';
+  var m = view(h);
+  if (eAdmin()) $('#rlGerar').onclick = function () {
+    var p = { foco: $('#rlFoco').value, periodo: $('#rlPer').value, mes: $('#rlMes').value, id_semestre: $('#rlSem').value, ano: $('#rlAno').value, dataIni: $('#rlIni').value, dataFim: $('#rlFim').value, id_turma: $('#rlTur').value, id_paciente: $('#rlPac').value, id_monitor: $('#rlMon').value };
+    if (p.periodo !== 'personalizado') { delete p.dataIni; delete p.dataFim; }
+    gerarDoc('docRelatorio', p).then(function () { carregarDocs(); });
+  };
+  var carregarDocs = function () {
+    call('documentosListar').then(function (l) {
+      $('#rlDocs').innerHTML = tabela(l, [{ t: 'Emissão', f: function (d) { return dhBr(d.emitido_em); } }, { k: 'tipo', t: 'Tipo' }, { k: 'titulo', t: 'Título' }, { k: 'codigo_verificacao', t: 'Código' }, { t: 'Situação', f: function (d) { return badgeSit(d.situacao); } },
+        { t: 'Arquivos', f: function (d) { return (d.url_arquivo ? '<a target="_blank" rel="noopener" href="' + esc(d.url_arquivo) + '">Docs</a>' : '') + (d.url_pdf ? ' · <a target="_blank" rel="noopener" href="' + esc(d.url_pdf) + '">PDF</a>' : ''); } }], { vazio: 'Nenhum documento emitido ainda.' });
+    }).catch(falha);
+  };
+  carregarDocs();
+};
+function paginaVerificar(cod) {
+  var dentro = !!(S.user && $('#main'));
+  var html = '<div class="' + (dentro ? '' : 'login') + '"><h1>Verificar documento</h1><div class="card"><label class="campo"><span>Código de verificação</span><input id="vfC" value="' + esc(cod || '') + '" placeholder="VEM-2026-XXXXXXXX" autocapitalize="characters"></label><div class="acoes"><button class="btn" id="vfOk">Verificar</button>' + (dentro ? '' : '<a class="btn sec" href="#/">Entrar no sistema</a>') + '</div><div id="vfR"></div></div></div>';
+  if (dentro) view(html); else $('#app').innerHTML = html;
+  $('#vfOk').onclick = function () {
+    call('verificarDocumento', { codigo: $('#vfC').value }).then(function (r) {
+      $('#vfR').innerHTML = r.valido ? '<div class="aviso ok"><b>Documento autêntico.</b><br>' + esc(r.tipo) + (r.nome ? ' — ' + esc(r.nome) : '') + '<br>Período: ' + esc(r.periodo) + ' · Emitido em ' + dBr(r.emitido_em) + ' · Situação: ' + esc(r.situacao) + '</div>' : '<div class="aviso er">Código não encontrado ou documento cancelado.</div>';
+    }).catch(falha);
+  };
+}
+
+/* =====================================================================
+   ALERTAS
+   ===================================================================== */
+PAGINAS.alertas = function (a, q) {
+  var sit = q.situacao || 'Aberto';
+  return call('listar', { tabela: 'NOTIFICACOES', filtros: sit ? { situacao: sit } : {}, limite: 1000 }).then(function (r) {
+    var ord = { 'Alta': 0, 'Média': 1, 'Baixa': 2 }, l = r.rows.sort(function (x, y) { return (ord[x.prioridade] || 3) - (ord[y.prioridade] || 3); });
+    var m = view('<div class="acoes" style="justify-content:space-between;margin-top:0"><h1 style="margin:0">Alertas</h1><button class="btn" id="alGerar">↻ Atualizar alertas agora</button></div>' +
+      '<div class="filtros"><label class="campo"><span>Situação</span><select id="alS">' + opts(lista('situacao_alerta'), sit, 'Todas') + '</select></label></div>' +
+      tabela(l, [{ t: 'Prioridade', f: function (x) { return badgeSit(x.prioridade); } }, { k: 'tipo', t: 'Tipo' }, { k: 'mensagem', t: 'Mensagem' }, { t: 'Gerado em', f: function (x) { return dhBr(x.gerado_em); } }, { t: 'Situação', f: function (x) { return badgeSit(x.situacao); } },
+        { t: '', f: function (x) { return x.situacao === 'Aberto' ? '<button class="btn peq sec" data-r="' + esc(x.id_alerta) + '">Resolvido</button> <button class="btn peq sec" data-i="' + esc(x.id_alerta) + '">Ignorar</button>' : esc(x.resolvido_por || ''); } }], { vazio: 'Nenhum alerta nesta situação.' }) +
+      '<p class="peq mut">Os alertas são gerados diariamente pelo sistema e não enviam mensagens externas. O resumo por e-mail (somente contagens, sem nomes) só é enviado se ativado em Configurações.</p>');
+    $('#alS').onchange = function () { go('#/alertas?situacao=' + encodeURIComponent($('#alS').value)); };
+    $('#alGerar').onclick = function () { call('alertasGerar').then(function (x) { toast(x.ativos + ' alerta(s) ativo(s); ' + x.resolvidosAutomaticamente + ' resolvido(s) automaticamente.', 'ok'); atualizarBadgeAlertas(); rotear(); }).catch(falha); };
+    on(m, '[data-r],[data-i]', 'click', function (e, b) { var id = b.getAttribute('data-r') || b.getAttribute('data-i'); call('alertaResolver', { id_alerta: id, situacao: b.hasAttribute('data-i') ? 'Ignorado' : 'Resolvido' }).then(function () { atualizarBadgeAlertas(); rotear(); }).catch(falha); });
+  });
+};
+
+/* =====================================================================
+   CONFIGURAÇÕES (professor)
+   ===================================================================== */
+PAGINAS.pin = function () { telaPin(S.user && S.user.trocarPin); };
+PAGINAS.config = function (a, q) {
+  var aba = q.aba || 'usuarios';
+  var m = view('<h1>Configurações</h1>' + abas([['usuarios', 'Usuários'], ['parametros', 'Parâmetros'], ['revisao', 'Revisão cadastral'], ['conferencia', 'Conferência da migração'], ['auditoria', 'Auditoria'], ['manutencao', 'Manutenção'], ['aparelho', 'Este aparelho']], aba) + '<div id="cfC"></div>');
+  var abrir = function (x) {
+    var c = $('#cfC');
+    if (x === 'usuarios') call('usuariosListar').then(function (l) {
+      c.innerHTML = '<div class="acoes"><button class="btn" id="usNovo">+ Novo usuário</button></div>' + tabela(l, [{ k: 'nome', t: 'Nome' }, { k: 'login', t: 'Login' }, { k: 'perfil', t: 'Perfil' }, { t: 'Monitor', f: function (u) { return esc(refLabel('MONITORES', u.id_monitor)); } }, { t: 'Ativo', f: function (u) { return badgeSit(u.ativo === 'NÃO' ? 'Inativo' : 'Ativo'); } }, { t: 'Último acesso', f: function (u) { return dhBr(u.ultimo_acesso); } },
+        { t: '', f: function (u) { return (u.bloqueado ? '<span class="bdg er">bloqueado</span> ' : '') + '<button class="btn peq sec" data-ed="' + esc(u.id_usuario) + '">Editar</button> <button class="btn peq sec" data-pin="' + esc(u.id_usuario) + '">Novo PIN</button>'; } }]) +
+        '<p class="peq mut">Os PINs são guardados apenas como código criptográfico (hash com sal). Ninguém, nem o administrador, consegue ver um PIN já definido. Após 5 tentativas erradas, o acesso fica bloqueado por 15 minutos.</p>';
+      var form = function (u) {
+        u = u || { perfil: 'MONITOR', ativo: 'SIM' };
+        modal(u.id_usuario ? 'Editar usuário' : 'Novo usuário', '<div class="form"><label class="campo"><span>Nome</span><input id="uN" value="' + esc(u.nome || '') + '"></label><label class="campo"><span>Login</span><input id="uL" value="' + esc(u.login || '') + '" autocapitalize="off"></label>' +
+          '<label class="campo"><span>E-mail (opcional)</span><input id="uE" value="' + esc(u.email || '') + '"></label><label class="campo"><span>Perfil</span><select id="uP">' + opts(lista('perfil'), u.perfil) + '</select></label>' +
+          '<label class="campo"><span>Monitor (se perfil MONITOR)</span><select id="uM">' + opts(refs('MONITORES') || [], u.id_monitor, '—') + '</select></label><label class="campo"><span>Ativo</span><select id="uA">' + opts(['SIM', 'NÃO'], u.ativo || 'SIM') + '</select></label></div>',
+          [{ t: 'Cancelar', cls: 'sec' }, { t: 'Salvar', fn: function (cx) {
+            return call('usuarioSalvar', { registro: { id_usuario: u.id_usuario, nome: $('#uN', cx).value, login: $('#uL', cx).value, email: $('#uE', cx).value, perfil: $('#uP', cx).value, id_monitor: $('#uM', cx).value, ativo: $('#uA', cx).value } }).then(function (r) {
+              if (r.pinTemporario) { setTimeout(function () { mostrarPin($('#uL', cx) ? $('#uL', cx).value : '', r.pinTemporario); }, 50); } else { toast('Usuário salvo.', 'ok'); abrir('usuarios'); }
+            });
+          } }]);
+      };
+      $('#usNovo').onclick = function () { form(); };
+      on(c, '[data-ed]', 'click', function (e, b) { form(l.filter(function (u) { return u.id_usuario === b.getAttribute('data-ed'); })[0]); });
+      on(c, '[data-pin]', 'click', function (e, b) { var u = l.filter(function (x) { return x.id_usuario === b.getAttribute('data-pin'); })[0]; confirmar('Gerar novo PIN', 'Gerar PIN temporário para <b>' + esc(u.login) + '</b>? O PIN atual deixará de funcionar.', 'Gerar').then(function (ok) { if (ok) call('usuarioResetarPin', { id_usuario: u.id_usuario }).then(function (r) { mostrarPin(u.login, r.pinTemporario); }).catch(falha); }); });
+    }).catch(falha);
+    else if (x === 'parametros') call('listar', { tabela: 'CONFIG', ordenar: 'chave', limite: 500 }).then(function (r) {
+      c.innerHTML = '<p class="peq mut">Parâmetros do sistema. Textos institucionais e modelos de evolução também ficam aqui. Alterações são auditadas.</p>' + tabela(r.rows, [{ k: 'chave', t: 'Parâmetro' }, { k: 'descricao', t: 'Descrição' }, { t: 'Valor', f: function (x) { return esc(String(x.valor || '').substring(0, 120)) + (String(x.valor || '').length > 120 ? '…' : ''); } }], { click: 1 });
+      bindTabela(c, r.rows, { click: function (x) {
+        modal(x.chave, '<p class="peq mut">' + esc(x.descricao || '') + '</p><label class="campo wide"><span>Valor</span><textarea id="cfV" rows="6">' + esc(x.valor || '') + '</textarea></label>', [{ t: 'Cancelar', cls: 'sec' }, { t: 'Salvar', fn: function (cx) {
+          return call('salvar', { tabela: 'CONFIG', registro: { chave: x.chave, valor: $('#cfV', cx).value } }).then(function () { toast('Parâmetro salvo. Recarregue o aplicativo para aplicar em todas as telas.', 'ok'); abrir('parametros'); });
+        } }]);
+      } });
+    }).catch(falha);
+    else if (x === 'revisao') call('listar', { tabela: 'REVISAO_CADASTRAL', limite: 500 }).then(function (r) {
+      c.innerHTML = '<div class="aviso in">Possíveis duplicidades e nomes incompletos identificados na migração. Nada é mesclado ou excluído automaticamente: registre a decisão após conferir com a equipe.</div>' +
+        tabela(r.rows, [{ k: 'tipo', t: 'Tipo' }, { t: 'Cadastros', f: function (x) { return [[x.id_a, x.nome_a, x.turma_a], [x.id_b, x.nome_b, x.turma_b]].filter(function (z) { return z[0]; }).map(function (z) { return '<a href="#/paciente/' + esc(z[0]) + '">' + esc(z[0] + ' — ' + (z[1] || refLabel('PACIENTES', z[0]))) + '</a>' + (z[2] ? ' <span class="mut peq">(' + esc(z[2]) + ')</span>' : ''); }).join('<br>'); } }, { k: 'criterio', t: 'Critério' }, { t: 'Decisão', f: function (x) { return badgeSit(x.decisao === 'Pendente' ? 'Pendente' : x.decisao); } }, { t: '', f: function (x) { return '<button class="btn peq sec" data-dc="' + esc(x.id_revisao) + '">Registrar decisão</button>'; } }], { vazio: 'Nada para revisar.' });
+      on(c, '[data-dc]', 'click', function (e, b) {
+        var it = r.rows.filter(function (x) { return x.id_revisao === b.getAttribute('data-dc'); })[0];
+        modal('Revisão cadastral', '<p><b>' + esc(it.tipo) + '</b>: ' + esc([it.id_a && it.id_a + ' ' + (it.nome_a || ''), it.id_b && it.id_b + ' ' + (it.nome_b || '')].filter(Boolean).join(' / ')) + '</p><p class="peq mut">' + esc(it.criterio || '') + '</p><div class="form"><label class="campo"><span>Decisão</span><select id="rvD">' + opts(lista('decisao_revisao'), it.decisao) + '</select></label><label class="campo wide"><span>Observações</span><textarea id="rvO">' + esc(it.observacoes || '') + '</textarea></label></div><p class="peq mut">Nada é mesclado ou apagado. Se forem a mesma pessoa, decida com a equipe qual cadastro seguirá ativo e marque o outro como Inativo, com observação; o histórico de ambos é preservado. Para “Nome completado”, corrija o nome no cadastro do paciente (a alteração fica na auditoria).</p>',
+          [{ t: 'Cancelar', cls: 'sec' }, { t: 'Salvar', fn: function (cx) { return call('salvar', { tabela: 'REVISAO_CADASTRAL', registro: { id_revisao: it.id_revisao, decisao: $('#rvD', cx).value, observacoes: $('#rvO', cx).value } }).then(function () { toast('Decisão registrada.', 'ok'); abrir('revisao'); }); } }]);
+      });
+    }).catch(falha);
+    else if (x === 'conferencia') call('listar', { tabela: 'MIGRACAO_CONFERENCIA', limite: 500, ordenar: 'id' }).then(function (r) {
+      c.innerHTML = '<p class="peq mut">Conferências automáticas feitas na migração da planilha original (que permanece inalterada).</p>' + tabela(r.rows, colunasPadrao('MIGRACAO_CONFERENCIA'));
+    }).catch(falha);
+    else if (x === 'auditoria') {
+      c.innerHTML = '<div class="filtros"><label class="campo" style="flex:3 1 260px"><span>Buscar (usuário, ação, tabela, registro)</span><input id="auB"></label></div><div id="auT"></div>';
+      var tb = null, ld = function () { call('listar', { tabela: 'AUDITORIA', texto: $('#auB').value.trim(), limite: 300 }).then(function (r) { $('#auT').innerHTML = '<p class="peq mut">' + r.total + ' evento(s).</p>' + tabela(r.rows, colunasPadrao('AUDITORIA')); }).catch(falha); };
+      $('#auB').addEventListener('input', function () { clearTimeout(tb); tb = setTimeout(ld, 400); }); ld();
+    }
+    else if (x === 'manutencao') {
+      c.innerHTML = '<div class="grade"><div class="card"><h3>Backup</h3><p class="peq">Cópia completa da base no Drive (automática todos os dias às 6h; mantém as mais recentes).</p><button class="btn" id="mnB">Fazer backup agora</button></div>' +
+        '<div class="card"><h3>Google Agenda</h3><p class="peq">Sincroniza as sessões programadas com a agenda configurada (eventos sem dados de pacientes).</p><button class="btn sec" id="mnA">Sincronizar agora</button></div>' +
+        '<div class="card"><h3>Versão</h3><p class="peq">SIG-VEM ' + esc(S.meta.versao) + ' · modo ' + (GAS ? 'Apps Script' : 'hospedado') + '</p></div></div>';
+      $('#mnB').onclick = function () { call('backupAgora').then(function (r) { toast('Backup criado.', 'ok'); if (r && r.url) modal('Backup', '<a target="_blank" rel="noopener" href="' + esc(r.url) + '">Abrir backup</a>'); }).catch(falha); };
+      $('#mnA').onclick = function () { call('agendaSincronizar').then(function (r) { toast('Agenda sincronizada' + (r && r.eventos !== undefined ? ': ' + r.eventos + ' evento(s) atualizado(s)' : '') + '.', 'ok'); }).catch(falha); };
+    }
+    else aparelho(c);
+  };
+  bindAbas(m, abrir); abrir(aba);
+};
+function aparelho(c) {
+  c.innerHTML = '<div class="card"><h3>Este aparelho</h3><div class="form"><label class="campo"><span>Som de confirmação</span><select id="apSom">' + opts([{ id: 'sim', label: 'Ligado' }, { id: 'nao', label: 'Desligado' }], LS.getItem('sigvem_som') === 'nao' ? 'nao' : 'sim') + '</select></label>' +
+    (GAS ? '' : '<label class="campo wide"><span>Endereço do servidor (/exec)</span><input id="apApi" value="' + esc(API_URL) + '"></label>') + '</div>' +
+    '<div class="acoes"><button class="btn" id="apSalvar">Salvar</button><button class="btn sec" id="apTeste">Testar som</button></div>' +
+    '<p class="peq mut">Registros na fila offline deste aparelho: ' + Fila.itens().length + '.</p></div>';
+  $('#apTeste').onclick = function () { Som.tocar('ok'); vibrar(90); };
+  $('#apSalvar').onclick = function () { LS.setItem('sigvem_som', $('#apSom').value); if ($('#apApi')) { API_URL = $('#apApi').value.trim(); LS.setItem('sigvem_api', API_URL); } toast('Preferências salvas.', 'ok'); };
+}
+PAGINAS.aparelho = function () { var m = view('<h1>Este aparelho</h1><div id="apC"></div>'); aparelho($('#apC')); };
+
+/* =====================================================================
+   Inicialização
+   ===================================================================== */
+(function () {
+  if (S.token) iniciarApp().catch(function (e) { if (e.code === 'REDE' || e.code === 'CONFIG') { telaLogin(); toast(e.message, 'er'); } else sair(true); });
+  else rotear();
+})();
+</script>
+</body>
+</html>
